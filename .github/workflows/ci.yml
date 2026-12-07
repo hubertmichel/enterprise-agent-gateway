@@ -1,0 +1,35 @@
+name: Validate v0.1
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Static contracts and data
+        run: python3 -m unittest discover -s tests -p 'test_*.py' -v
+      - name: Build and publish
+        run: dotnet publish src/Enterprise.Api -c Release -o /tmp/eag-api
+      - name: Test real HTTP endpoints
+        shell: bash
+        run: |
+          set -euo pipefail
+          export BackendSecret=$(python3 -c 'import secrets; print(secrets.token_hex(32))')
+          export API_KEY="$BackendSecret" API_BASE_URL=http://127.0.0.1:5080 MODE=local
+          (cd /tmp/eag-api; exec dotnet Enterprise.Api.dll --urls "$API_BASE_URL") > /tmp/eag.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; cat /tmp/eag.log' EXIT
+          for i in {1..30}; do curl -fsS "$API_BASE_URL/health" && break; sleep 1; done
+          curl -fsS "$API_BASE_URL/health"
+          python3 tests/smoke.py
+      - name: Compile Bicep templates
+        run: |
+          az bicep install
+          az bicep build --file infra/base.bicep --stdout > /dev/null
+          az bicep build --file infra/runtime.bicep --stdout > /dev/null

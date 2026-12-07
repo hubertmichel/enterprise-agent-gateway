@@ -1,0 +1,427 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Enterprise Data API",
+    "version": "0.1.0",
+    "description": "API métier de démonstration en lecture seule."
+  },
+  "paths": {
+    "/customers": {
+      "get": {
+        "operationId": "search_customers",
+        "summary": "Rechercher des clients par nom ou lister les clients.",
+        "description": "Rechercher des clients par nom ou lister les clients.",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "description": "Nom ou partie du nom du client.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Résultat métier fictif",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "id",
+                      "name",
+                      "segment",
+                      "revenue"
+                    ],
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "segment": {
+                        "type": "string"
+                      },
+                      "revenue": {
+                        "type": "number"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non autorisé"
+          },
+          "404": {
+            "description": "Client inconnu"
+          }
+        }
+      }
+    },
+    "/customers/{id}": {
+      "get": {
+        "operationId": "get_customer",
+        "summary": "Obtenir un client par identifiant.",
+        "description": "Obtenir un client par identifiant.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Identifiant client exact, par exemple C001.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Résultat métier fictif",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "name",
+                    "segment",
+                    "revenue"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "segment": {
+                      "type": "string"
+                    },
+                    "revenue": {
+                      "type": "number"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non autorisé"
+          },
+          "404": {
+            "description": "Client inconnu"
+          }
+        }
+      }
+    },
+    "/customers/{id}/orders": {
+      "get": {
+        "operationId": "get_customer_orders",
+        "summary": "Lister toutes les commandes du client, avec leur statut.",
+        "description": "Lister toutes les commandes du client, avec leur statut.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Identifiant client exact, par exemple C001.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Résultat métier fictif",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "id",
+                      "customerId",
+                      "status",
+                      "expectedDelivery",
+                      "amount",
+                      "currency"
+                    ],
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "customerId": {
+                        "type": "string"
+                      },
+                      "status": {
+                        "type": "string"
+                      },
+                      "expectedDelivery": {
+                        "type": "string"
+                      },
+                      "amount": {
+                        "type": "number"
+                      },
+                      "currency": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non autorisé"
+          },
+          "404": {
+            "description": "Client inconnu"
+          }
+        }
+      }
+    },
+    "/orders/delayed": {
+      "get": {
+        "operationId": "get_delayed_orders",
+        "summary": "Lister les commandes explicitement en retard.",
+        "description": "Lister les commandes explicitement en retard.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Résultat métier fictif",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "id",
+                      "customerId",
+                      "status",
+                      "expectedDelivery",
+                      "amount",
+                      "currency"
+                    ],
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "customerId": {
+                        "type": "string"
+                      },
+                      "status": {
+                        "type": "string"
+                      },
+                      "expectedDelivery": {
+                        "type": "string"
+                      },
+                      "amount": {
+                        "type": "number"
+                      },
+                      "currency": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non autorisé"
+          },
+          "404": {
+            "description": "Client inconnu"
+          }
+        }
+      }
+    },
+    "/customers/{id}/revenue": {
+      "get": {
+        "operationId": "get_customer_revenue",
+        "summary": "Obtenir le chiffre d’affaires annuel du client en EUR.",
+        "description": "Obtenir le chiffre d’affaires annuel du client en EUR.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "Identifiant client exact, par exemple C001.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Résultat métier fictif",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "customerId",
+                    "year",
+                    "currency",
+                    "revenue"
+                  ],
+                  "properties": {
+                    "customerId": {
+                      "type": "string"
+                    },
+                    "year": {
+                      "type": "integer"
+                    },
+                    "currency": {
+                      "type": "string"
+                    },
+                    "revenue": {
+                      "type": "number"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non autorisé"
+          },
+          "404": {
+            "description": "Client inconnu"
+          }
+        }
+      }
+    },
+    "/products/stock": {
+      "get": {
+        "operationId": "get_product_stock",
+        "summary": "Lister les stocks ou uniquement les ruptures.",
+        "description": "Lister les stocks ou uniquement les ruptures.",
+        "parameters": [
+          {
+            "name": "outOfStock",
+            "in": "query",
+            "required": false,
+            "description": "True : uniquement ruptures. False : uniquement produits en stock. Absent : tous.",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Résultat métier fictif",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "id",
+                      "name",
+                      "stock"
+                    ],
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "stock": {
+                        "type": "integer"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non autorisé"
+          },
+          "404": {
+            "description": "Client inconnu"
+          }
+        }
+      }
+    },
+    "/invoices/unpaid": {
+      "get": {
+        "operationId": "get_unpaid_invoices",
+        "summary": "Lister les factures impayées, éventuellement pour un client.",
+        "description": "Lister les factures impayées, éventuellement pour un client.",
+        "parameters": [
+          {
+            "name": "customerId",
+            "in": "query",
+            "required": false,
+            "description": "Identifiant exact du client.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Résultat métier fictif",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "id",
+                      "customerId",
+                      "status",
+                      "dueDate",
+                      "amount",
+                      "currency"
+                    ],
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "customerId": {
+                        "type": "string"
+                      },
+                      "status": {
+                        "type": "string"
+                      },
+                      "dueDate": {
+                        "type": "string"
+                      },
+                      "amount": {
+                        "type": "number"
+                      },
+                      "currency": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Non autorisé"
+          },
+          "404": {
+            "description": "Client inconnu"
+          }
+        }
+      }
+    }
+  }
+}

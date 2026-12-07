@@ -1,0 +1,8 @@
+**/bin/
+**/obj/
+__pycache__/
+.env
+.env.*
+!.env.example
+.generated/
+*.secret.json

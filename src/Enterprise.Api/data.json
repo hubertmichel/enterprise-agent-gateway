@@ -1,0 +1,27 @@
+{
+  "year": 2026,
+  "customers": [
+    {"id":"C001","name":"Contoso","segment":"Enterprise","revenue":1240000},
+    {"id":"C002","name":"Fabrikam","segment":"SMB","revenue":420000},
+    {"id":"C003","name":"Northwind","segment":"Enterprise","revenue":810000}
+  ],
+  "orders": [
+    {"id":"O001","customerId":"C001","status":"delayed","expectedDelivery":"2026-11-25","amount":25000,"currency":"EUR"},
+    {"id":"O002","customerId":"C001","status":"delayed","expectedDelivery":"2026-11-27","amount":12000,"currency":"EUR"},
+    {"id":"O003","customerId":"C001","status":"delayed","expectedDelivery":"2026-12-01","amount":8000,"currency":"EUR"},
+    {"id":"O004","customerId":"C001","status":"confirmed","expectedDelivery":"2026-12-20","amount":14000,"currency":"EUR"},
+    {"id":"O005","customerId":"C002","status":"confirmed","expectedDelivery":"2026-12-22","amount":9000,"currency":"EUR"},
+    {"id":"O006","customerId":"C003","status":"delivered","expectedDelivery":"2026-11-20","amount":42000,"currency":"EUR"}
+  ],
+  "products": [
+    {"id":"P001","name":"Industrial sensor","stock":0},
+    {"id":"P002","name":"Edge gateway","stock":24},
+    {"id":"P003","name":"Control module","stock":0}
+  ],
+  "invoices": [
+    {"id":"I001","customerId":"C001","status":"unpaid","dueDate":"2026-11-15","amount":50000,"currency":"EUR"},
+    {"id":"I002","customerId":"C001","status":"unpaid","dueDate":"2026-12-01","amount":36500,"currency":"EUR"},
+    {"id":"I003","customerId":"C001","status":"paid","dueDate":"2026-10-15","amount":20000,"currency":"EUR"},
+    {"id":"I004","customerId":"C002","status":"unpaid","dueDate":"2026-12-20","amount":7500,"currency":"EUR"}
+  ]
+}
