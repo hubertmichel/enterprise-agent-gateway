@@ -2,7 +2,7 @@
 
 Atelier : Microsoft Foundry → OpenAPI → Azure API Management → ASP.NET Core 10 sur Azure Container Apps. Sept opérations métier en lecture seule. Jeu de données fictif versionné, sans base SQL.
 
-**Statut du laboratoire :** déploiement Azure, recette HTTP APIM et scénario Contoso dans Foundry validés le 8 décembre 2026. La [recette détaillée](docs/validation.md) présente les résultats observés et les cas qui restent à rejouer. Ne pas utiliser avec des données réelles : authentification par secret partagé, ingress backend public, aucune autorisation métier par utilisateur. Aucun MCP dans cette version.
+**Statut du laboratoire :** déploiement Azure, recette HTTP APIM et scénario Contoso dans Foundry validés le 8 décembre 2026. La [recette détaillée](docs/validation.md) présente les scénarios exécutés et l’écart de restitution dans Foundry avec une clé APIM invalide. Ne pas utiliser avec des données réelles : authentification par secret partagé, ingress backend public, aucune autorisation métier par utilisateur. Aucun MCP dans cette version.
 
 ## 1. Architecture
 
