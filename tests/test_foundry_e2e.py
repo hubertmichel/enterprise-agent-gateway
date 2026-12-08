@@ -1,4 +1,7 @@
+import io
+import json
 import unittest
+from urllib.error import HTTPError
 from unittest.mock import patch
 
 import foundry_e2e as suite
@@ -32,6 +35,32 @@ class FoundryAcceptanceChecks(unittest.TestCase):
         incomplete = response(answer, scenario[2])
         incomplete["output"].pop()
         self.assertFalse(suite.scenario_checks(scenario, 200, incomplete)[0]["expected_tool_calls"])
+        count_only = answer.replace("86 500 EUR", "2 factures")
+        self.assertFalse(suite.scenario_checks(scenario, 200, response(count_only, scenario[2]))[0]["expected_answer"])
+
+    def test_rate_limit_retries_after_server_delay_then_returns_response(self):
+        success = io.BytesIO(b'{"status":"completed"}')
+        success.code = 200
+        success.headers = {}
+        limited = HTTPError(ENDPOINT, 429, "limited", {"Retry-After": "7"},
+                            io.BytesIO(b'{"error":{"code":"rate_limit_exceeded"}}'))
+        with patch.object(suite.OPENER, "open", side_effect=[limited, success]) as open_request, \
+                patch.object(suite.time, "sleep") as sleep:
+            self.assertEqual(suite.http("POST", ENDPOINT, body={}), (200, {"status": "completed"}))
+        sleep.assert_called_once_with(7)
+        self.assertEqual(open_request.call_count, 2)
+
+    def test_retry_budget_and_non_rate_limit_errors_preserve_failure(self):
+        for status, headers, expected_attempts in ((429, {}, 3), (429, {"Retry-After": "120"}, 1), (400, {}, 1)):
+            with self.subTest(status=status, headers=headers):
+                def failure(*args, **kwargs):
+                    raise HTTPError(ENDPOINT, status, "failed", headers,
+                                    io.BytesIO(json.dumps({"error": {"code": "upstream"}}).encode()))
+                with patch.object(suite.OPENER, "open", side_effect=failure) as open_request, \
+                        patch.object(suite.time, "sleep") as sleep:
+                    self.assertEqual(suite.http("POST", ENDPOINT, body={})[0], status)
+                self.assertEqual(open_request.call_count, expected_attempts)
+                self.assertEqual(sleep.call_count, expected_attempts - 1)
 
     def test_refusal_with_a_tool_or_key_is_rejected(self):
         scenario = suite.SCENARIOS[-1]

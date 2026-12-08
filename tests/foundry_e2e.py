@@ -7,6 +7,7 @@ import re
 import secrets
 import subprocess
 import sys
+import time
 import unicodedata
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -51,7 +52,8 @@ SCENARIOS = (
     (
         "contoso-summary",
         "Fais le bilan commercial de Contoso. Donne le chiffre d’affaires et son année, "
-        "le total des commandes, le nombre de retards et le total des impayés.",
+        "le nombre total de commandes, le nombre de commandes en retard et "
+        "le montant total des factures impayées en euros.",
         ("search_customers", "get_customer_revenue", "get_customer_orders", "get_unpaid_invoices"),
         (*REVENUE, TOTAL_ORDERS, LATE_ORDERS, r"\b86[ ,.]*500\b"), (),
     ),
@@ -91,16 +93,24 @@ def http(method, url, *, token=None, body=None, headers=None):
         request_headers["Content-Type"] = "application/json"
         payload = json.dumps(body).encode()
     request = Request(url, method=method, data=payload, headers=request_headers)
-    try:
-        response = OPENER.open(request, timeout=120)
-    except HTTPError as error:
-        response = error
-    with response:
+    for attempt in range(3):
         try:
-            result = json.load(response)
-        except (ValueError, UnicodeError):
-            result = {}
-        return response.code, result if isinstance(result, dict) else {}
+            response = OPENER.open(request, timeout=120)
+        except HTTPError as error:
+            response = error
+        with response:
+            try:
+                result = json.load(response)
+            except (ValueError, UnicodeError):
+                result = {}
+            status = response.code
+            try:
+                delay = max(1, int(response.headers.get("Retry-After", "60")))
+            except ValueError:
+                delay = 60
+        if status != 429 or attempt == 2 or delay > 60:
+            return status, result if isinstance(result, dict) else {}
+        time.sleep(delay)
 
 
 def azure_token(resource, subscription=None):

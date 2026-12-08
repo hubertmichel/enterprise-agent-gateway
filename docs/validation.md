@@ -49,7 +49,7 @@ export FOUNDRY_PROJECT_ID='<identifiant-ARM-du-projet-Foundry>'
 python3 tests/foundry_e2e.py --invalid-key
 ```
 
-Le cas à clé invalide vérifie le `401` sur la passerelle, utilise une copie temporaire de l’agent et une connexion temporaire avec une valeur fictive, puis supprime les deux objets. Chaque ligne de sortie indique le scénario, les contrôles, le statut HTTP et l’identifiant disponible. Le script retourne `1` si un critère échoue, y compris si Foundry renvoie `tool_user_error` sans explication conversationnelle. Les appels au modèle utilisent le déploiement du lab.
+Le cas à clé invalide vérifie le `401` sur la passerelle, utilise une copie temporaire de l’agent et une connexion temporaire avec une valeur fictive, puis supprime les deux objets. Chaque ligne de sortie indique le scénario, les contrôles, le statut HTTP et l’identifiant disponible. Le script retourne `1` si un critère échoue, y compris si Foundry renvoie `tool_user_error` sans explication conversationnelle. Les appels au modèle utilisent le déploiement du lab. Le bilan demande explicitement le montant des factures impayées en euros. Un HTTP 429 est rejoué au plus deux fois après l’attente indiquée par `Retry-After` en secondes, ou 60 secondes si ce délai est absent ou non numérique. Si le serveur demande plus de 60 secondes, le script conserve l’échec. Un HTTP 400 reste un échec immédiat.
 
 ### Trace du bilan Contoso
 
