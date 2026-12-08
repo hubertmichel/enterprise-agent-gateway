@@ -1,0 +1,99 @@
+"""Configure the isolated APIM Developer gateway using the lab's existing backend."""
+
+import argparse
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from agent.foundry_client import azure_token, http
+
+
+ARM = "https://management.azure.com"
+PILOT_GROUP = "rg-eag-mcp-pilot"
+DEPLOYMENT = "eag-mcp-pilot-config"
+APIM_VERSION = "?api-version=2024-05-01"
+NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._()-]{0,88}")
+SUBSCRIPTION = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
+GATEWAY_NAME = re.compile(r"eag-mcp-[a-z0-9]{13}")
+BACKEND_HOST = re.compile(r"[a-z0-9-]+(?:\.[a-z0-9-]+)+\.azurecontainerapps\.io")
+
+
+def checked_get(route, token, label):
+    status, payload = http("GET", ARM + route, token=token)
+    if status != 200:
+        raise ValueError(f"{label}: HTTP {status}.")
+    return payload
+
+
+def apim_scope(subscription, group, name):
+    return f"/subscriptions/{subscription}/resourceGroups/{group}/providers/Microsoft.ApiManagement/service/{name}"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--subscription", required=True)
+    parser.add_argument("--pilot-apim", required=True)
+    parser.add_argument("--source-group", default="rg-enterprise-agent-lab")
+    parser.add_argument("--source-apim", required=True)
+    parser.add_argument("--backend-app", default="eag-api")
+    args = parser.parse_args()
+    if not SUBSCRIPTION.fullmatch(args.subscription) or not GATEWAY_NAME.fullmatch(args.pilot_apim):
+        parser.error("The subscription and isolated pilot gateway name are required.")
+    if args.source_group.casefold() == PILOT_GROUP or not all(NAME.fullmatch(v) for v in (
+        args.source_group, args.source_apim, args.backend_app,
+    )):
+        parser.error("Use the existing separate lab resource group and known resource names.")
+
+    arm_token = azure_token(ARM, args.subscription)
+    pilot = checked_get(apim_scope(args.subscription, PILOT_GROUP, args.pilot_apim) + APIM_VERSION,
+                        arm_token, "Read pilot gateway")
+    if pilot.get("sku", {}).get("name") != "Developer" or pilot.get("tags", {}).get("purpose") != "mcp-pilot":
+        raise ValueError("The target must be the dedicated tagged Developer gateway.")
+    backend = checked_get(
+        f"/subscriptions/{args.subscription}/resourceGroups/{args.source_group}/providers/Microsoft.App/"
+        f"containerApps/{args.backend_app}?api-version=2024-03-01", arm_token, "Read lab Container App",
+    )
+    host = backend["properties"]["configuration"]["ingress"]["fqdn"]
+    if not BACKEND_HOST.fullmatch(host):
+        raise ValueError("Expected the HTTPS hostname of the Container Apps lab backend.")
+    source = apim_scope(args.subscription, args.source_group, args.source_apim)
+    status, secret = http("POST", ARM + source + "/namedValues/enterprise-backend-key/listValue" + APIM_VERSION,
+                          token=arm_token)
+    if status != 200 or not isinstance(secret.get("value"), str) or len(secret["value"]) < 32:
+        raise ValueError(f"Read lab backend named value: HTTP {status}, expected a valid secret.")
+    with tempfile.TemporaryDirectory(prefix="eag-mcp-parameters-") as temp_dir:
+        parameters = Path(temp_dir) / "parameters.json"
+        parameters.touch(mode=0o600)
+        parameters.write_text(json.dumps({
+            "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
+            "contentVersion": "1.0.0.0",
+            "parameters": {"backendUrl": {"value": "https://" + host}, "backendSecret": {"value": secret["value"]}},
+        }))
+        done = subprocess.run([
+            "az", "deployment", "group", "create", "--subscription", args.subscription,
+            "--resource-group", PILOT_GROUP, "--name", DEPLOYMENT,
+            "--template-file", str(ROOT / "infra/mcp-pilot/configure.bicep"),
+            "--parameters", f"@{parameters}", "--query", "properties.provisioningState", "-o", "tsv",
+        ], capture_output=True, text=True, timeout=360, check=False)
+    if done.returncode or done.stdout.strip() != "Succeeded":
+        print(json.dumps({"configuration": "failed", "deployment": DEPLOYMENT, "exit_code": done.returncode,
+                          "azure_error_codes": re.findall(r"\(([A-Za-z0-9_.-]+)\)", done.stderr)[:8]}))
+        return 1
+    print(json.dumps({"configuration": "Succeeded", "deployment": DEPLOYMENT}))
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (ValueError, KeyError, TypeError, OSError, RuntimeError, subprocess.TimeoutExpired) as error:
+        # The Azure responses and local parameter file may hold credentials.
+        print(json.dumps({"configuration": "failed", "error": type(error).__name__,
+                          "detail": str(error) if isinstance(error, ValueError) else None}))
+        sys.exit(1)
