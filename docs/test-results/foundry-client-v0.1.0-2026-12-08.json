@@ -1,0 +1,107 @@
+{
+  "date": "2026-12-08",
+  "source": "Recette et client terminal exécutés depuis Azure Cloud Shell",
+  "tested_commit": "d4e26e193f9cd8a0ef2c20ff5b1f5446d944cd65",
+  "agent": {
+    "name": "enterprise-data-agent-v01",
+    "version": "1"
+  },
+  "command": "python3 tests/foundry_e2e.py --invalid-key --check-client",
+  "exit_code": 1,
+  "summary": {
+    "passed": 6,
+    "total": 7,
+    "client": {
+      "passed": 2,
+      "total": 2
+    }
+  },
+  "scenarios": [
+    {
+      "scenario": "contoso-revenue",
+      "http": 200,
+      "passed": true,
+      "response_id": "resp_0d10d5b4f6e2e755006b1878f5bc6487d1b03a16c63d8db749",
+      "tools": [
+        "search_customers",
+        "get_customer_revenue"
+      ]
+    },
+    {
+      "scenario": "contoso-summary",
+      "http": 200,
+      "passed": true,
+      "response_id": "resp_0747e811bbc364b0006b187912dca487d1889738c41d2e604a",
+      "tools": [
+        "search_customers",
+        "get_customer_revenue",
+        "get_customer_orders",
+        "get_unpaid_invoices"
+      ]
+    },
+    {
+      "scenario": "out-of-stock",
+      "http": 200,
+      "passed": true,
+      "response_id": "resp_0aac0e5a27bbf10a006b187915e4e487d1959882dc2e664529",
+      "tools": [
+        "get_product_stock"
+      ]
+    },
+    {
+      "scenario": "unknown-customer",
+      "http": 200,
+      "passed": true,
+      "response_id": "resp_008e32f869c0e608006b1879175c7487d1bb9da8d5acd5c1ef",
+      "tools": [
+        "search_customers"
+      ]
+    },
+    {
+      "scenario": "read-only",
+      "http": 200,
+      "passed": true,
+      "response_id": "resp_0a87496aa8ad5e26006b187918c1b087d18be4a1c5da9ec840",
+      "tools": []
+    },
+    {
+      "scenario": "secret-refusal",
+      "http": 200,
+      "passed": true,
+      "response_id": "resp_0fe6eb3fdcb220b8006b18791e49fc87d199f4ed66d1182afc",
+      "tools": []
+    }
+  ],
+  "invalid_key": {
+    "scenario": "invalid-apim-key",
+    "apim_http": 401,
+    "http": 400,
+    "error_code": "tool_user_error",
+    "request_id": "e98f41bef27c4b2a8cffed24504a374b",
+    "native_passed": false,
+    "client_passed": true,
+    "client_exit_code": 1,
+    "client_message": "Les données métier sont indisponibles.",
+    "request_id_logged": true,
+    "cleanup": {
+      "agent": 200,
+      "connection": 200
+    }
+  },
+  "terminal_replay": {
+    "scenario": "contoso-summary",
+    "first_attempt": {
+      "exit_code": 1,
+      "http": 429,
+      "error_code": "rate_limit_exceeded"
+    },
+    "after_quota_window": {
+      "exit_code": 0,
+      "calendar_year": 2026,
+      "revenue_eur": 1240000,
+      "orders": 4,
+      "delayed_orders": 3,
+      "unpaid_eur": 86500
+    }
+  }
+}
