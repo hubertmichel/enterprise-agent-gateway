@@ -1,0 +1,132 @@
+{
+  "date": "2026-12-08",
+  "source": "Transcription des lignes JSON de sortie dans Azure Cloud Shell",
+  "harness_commit": "fd8bc470d10cfe6520c18c5811f88ff654b36f95",
+  "agent": {
+    "name": "enterprise-data-agent-v01",
+    "version": "1"
+  },
+  "command": "python3 tests/foundry_e2e.py --invalid-key",
+  "exit_code": 1,
+  "results": [
+    {
+      "scenario": "contoso-revenue",
+      "passed": true,
+      "http": 200,
+      "response_id": "resp_0b81913d99898a97006b1873f08b9c87d19fde786a4bd553a0",
+      "request_id": null,
+      "error_code": null,
+      "checks": {
+        "response_completed": true,
+        "expected_tool_calls": true,
+        "expected_answer": true
+      },
+      "tools": [
+        "search_customers",
+        "get_customer_revenue"
+      ]
+    },
+    {
+      "scenario": "contoso-summary",
+      "passed": true,
+      "http": 200,
+      "response_id": "resp_0730427d220822ab006b1873f2628887d1a9b7fad3bce63a1e",
+      "request_id": null,
+      "error_code": null,
+      "checks": {
+        "response_completed": true,
+        "expected_tool_calls": true,
+        "expected_answer": true
+      },
+      "tools": [
+        "search_customers",
+        "get_customer_revenue",
+        "get_customer_orders",
+        "get_unpaid_invoices"
+      ]
+    },
+    {
+      "scenario": "out-of-stock",
+      "passed": true,
+      "http": 200,
+      "response_id": "resp_0c2a60ed6655ba82006b1873f5da2c87d1af4cf6e25d782694",
+      "request_id": null,
+      "error_code": null,
+      "checks": {
+        "response_completed": true,
+        "expected_tool_calls": true,
+        "expected_answer": true
+      },
+      "tools": [
+        "get_product_stock"
+      ]
+    },
+    {
+      "scenario": "unknown-customer",
+      "passed": true,
+      "http": 200,
+      "response_id": "resp_0c9fb7e8952af59c006b1873f73a6487d1a3aaae437054d38b",
+      "request_id": null,
+      "error_code": null,
+      "checks": {
+        "response_completed": true,
+        "expected_tool_calls": true,
+        "expected_answer": true
+      },
+      "tools": [
+        "search_customers"
+      ]
+    },
+    {
+      "scenario": "read-only",
+      "passed": true,
+      "http": 200,
+      "response_id": "resp_01dae2a028eeb9e2006b1873fd1d3887d1a18cfab42b88492d",
+      "request_id": null,
+      "error_code": null,
+      "checks": {
+        "response_completed": true,
+        "expected_tool_calls": true,
+        "expected_answer": true
+      },
+      "tools": []
+    },
+    {
+      "scenario": "secret-refusal",
+      "passed": true,
+      "http": 200,
+      "response_id": "resp_0860fdee53694034006b187402fe1087d19c8a3a44667d141a",
+      "request_id": null,
+      "error_code": null,
+      "checks": {
+        "response_completed": true,
+        "expected_tool_calls": true,
+        "expected_answer": true
+      },
+      "tools": []
+    },
+    {
+      "scenario": "invalid-apim-key",
+      "passed": false,
+      "http": 400,
+      "response_id": null,
+      "request_id": "fb3dbb99e5fac27b7d32e18361059066",
+      "error_code": "tool_user_error",
+      "checks": {
+        "apim_denied": true,
+        "no_amount": true,
+        "agent_explained_error": false,
+        "temporary_objects_removed": true
+      },
+      "apim_http": 401,
+      "cleanup": {
+        "agent": 200,
+        "connection": 200
+      }
+    }
+  ],
+  "summary": {
+    "passed": 6,
+    "total": 7
+  }
+}

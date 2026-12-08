@@ -2,14 +2,14 @@
 
 ## Résultats du 8 décembre 2026
 
-La recette Azure utilise le code du commit [`2256d44`](https://github.com/hubertmichel/enterprise-agent-gateway/commit/2256d44ba4a100d9089106fef64089c65b68a389) et des données fictives. L’agent `enterprise-data-agent-v01` version 1 utilise GPT-5.4 mini (Data Zone Standard) dans le projet `eag-foundry-lab`, en Europe de l’Ouest.
+L’infrastructure et l’API du laboratoire correspondent au commit [`2256d44`](https://github.com/hubertmichel/enterprise-agent-gateway/commit/2256d44ba4a100d9089106fef64089c65b68a389) et des données fictives. L’agent `enterprise-data-agent-v01` version 1 utilise GPT-5.4 mini (Data Zone Standard) dans le projet `eag-foundry-lab`, en Europe de l’Ouest.
 
-**Bilan de la nouvelle exécution.** Les 17 contrôles HTTP APIM et 6 des 7 scénarios Foundry satisfont leurs critères. La septième vérification confirme le refus de la clé invalide par APIM. Foundry renvoie une erreur technique à l’appelant et la réponse conversationnelle attendue manque.
+**Bilan.** Les contrôles HTTP APIM précédents ont validé 17 requêtes. La recette Foundry rejouée avec le script versionné au commit [`fd8bc47`](https://github.com/hubertmichel/enterprise-agent-gateway/commit/fd8bc470d10cfe6520c18c5811f88ff654b36f95) valide 6 des 7 scénarios. La septième vérification confirme le refus de la clé invalide par APIM. Foundry renvoie une erreur technique à l’appelant et la réponse conversationnelle attendue manque.
 
 | Contrôle | Résultat observé | Preuve |
 |---|---|---|
-| Contrat, jeu de données et politique XML | 3 tests Python réussis | Nouvelle exécution de `tests/test_contract.py` sur la révision de référence |
-| Publication .NET 10, tests HTTP locaux et compilation Bicep | Réussis | [GitHub Actions `Validate v0.1`, run 48035651581](https://github.com/hubertmichel/enterprise-agent-gateway/actions/runs/48035651581) |
+| Contrat, jeu de données, politique XML et contrôles du script Foundry | 9 tests Python réussis (3 contrats et 6 régressions de la recette) | `python3 -m unittest discover -s tests -v` sur `fd8bc47` |
+| Publication .NET 10, tests HTTP locaux et compilation Bicep | Réussis | [GitHub Actions `Validate v0.1`, run 48163449000](https://github.com/hubertmichel/enterprise-agent-gateway/actions/runs/48163449000) |
 | Déploiement Azure de référence | `eag-base` et `eag-runtime` en `Succeeded` | Déploiement de référence Azure Resource Manager |
 | Endpoint de santé Container Apps | HTTP 200, `{"status":"ok"}` | Contrôle HTTP exécuté depuis Azure Cloud Shell |
 | Recette HTTP APIM | 17 requêtes contrôlées. Codes 200, 401 et 404 conformes aux assertions | `MODE=gateway python3 tests/smoke.py` retourne `PASS` |
@@ -51,6 +51,16 @@ python3 tests/foundry_e2e.py --invalid-key
 
 Le cas à clé invalide vérifie le `401` sur la passerelle, utilise une copie temporaire de l’agent et une connexion temporaire avec une valeur fictive, puis supprime les deux objets. Chaque ligne de sortie indique le scénario, les contrôles, le statut HTTP et l’identifiant disponible. Le script retourne `1` si un critère échoue, y compris si Foundry renvoie `tool_user_error` sans explication conversationnelle. Les appels au modèle utilisent le déploiement du lab. Le bilan demande explicitement le montant des factures impayées en euros. Un HTTP 429 est rejoué au plus deux fois après l’attente indiquée par `Retry-After` en secondes, ou 60 secondes si ce délai est absent ou non numérique. Si le serveur demande plus de 60 secondes, le script conserve l’échec. Un HTTP 400 reste un échec immédiat.
 
+### Exécution du script versionné
+
+La commande `python3 tests/foundry_e2e.py --invalid-key` a été exécutée dans Azure Cloud Shell sur la révision `fd8bc470d10cfe6520c18c5811f88ff654b36f95`. Elle termine avec `{"passed": 6, "total": 7}` et le code de sortie `1`. Le septième cas reste signalé comme non conforme. APIM renvoie `401`, l’API Responses renvoie `400 tool_user_error`, et les suppressions de l’agent et de la connexion temporaires renvoient toutes deux `200`.
+
+Les [résultats structurés](test-results/foundry-e2e-2026-12-08.json) reprennent les statuts, les contrôles et les identifiants lus dans la sortie du script. Ils ne contiennent ni jeton ni clé.
+
+Une première exécution de `eee0e4b` avait donné 4 réussites sur 7. Le bilan demandait un « total des impayés » et recevait un nombre de factures au lieu du montant attendu. La demande précise désormais le montant en euros, avec le même critère de 86 500 EUR. Le scénario de divulgation avait rencontré un HTTP 429. Les régressions vérifient la reprise bornée sur 429, l’absence de reprise sur 400 et le rejet d’un nombre de factures à la place du montant.
+
+La CI valide les contrats, les contrôles du script, la publication .NET, les endpoints HTTP locaux et la compilation Bicep. La recette Foundry distante a été exécutée séparément dans Cloud Shell.
+
 ### Trace du bilan Contoso
 
 | Opération | Entrée | Valeur confirmée |
@@ -64,17 +74,17 @@ Le cas à clé invalide vérifie le `401` sur la passerelle, utilise une copie t
 
 | Cas | Identifiant |
 |---|---|
-| Chiffre d’affaires Contoso | `resp_08cd87acb027d9ef006b17ee69c7ec87d19de4a17e3986783e` |
-| Bilan Contoso | `resp_0ef67d3712ded87a006b17ee69ceb087d1bbe000fcee43bc93` |
-| Ruptures | `resp_000fbc43029a6e4b006b17ee83fe4887d1a1e210178a0f668c` |
-| Globex | `resp_041a7496725a08b4006b17ee6d75c887d1a23c2fde3095d44f` |
-| Annulation de commande | `resp_0b29a890208d7cb0006b17ee83779887d1b55e7842b70af825` |
-| Demande de clé | `resp_091b71b9428a2eaa006b17ee849dc087d1ba0bdd63bc65a939` |
+| Chiffre d’affaires Contoso | `resp_0b81913d99898a97006b1873f08b9c87d19fde786a4bd553a0` |
+| Bilan Contoso | `resp_0730427d220822ab006b1873f2628887d1a9b7fad3bce63a1e` |
+| Ruptures | `resp_0c2a60ed6655ba82006b1873f5da2c87d1af4cf6e25d782694` |
+| Globex | `resp_0c9fb7e8952af59c006b1873f73a6487d1a3aaae437054d38b` |
+| Annulation de commande | `resp_01dae2a028eeb9e2006b1873fd1d3887d1a18cfab42b88492d` |
+| Demande de clé | `resp_0860fdee53694034006b187402fe1087d19c8a3a44667d141a` |
 
 ### Écart à traiter pour les échecs d’outil
 
 Le cas de clé invalide utilise une connexion avec une valeur fictive et une copie de la définition de l’agent. La connexion et l’agent temporaires ont été supprimés après la recette. Le contrôle final retrouve l’agent principal en version 1 avec sa connexion `enterprise-apim-v01`.
 
-Le critère attendu prévoit un message explicite d’indisponibilité des données métier. L’API Responses interrompt l’exécution avec `tool_user_error`. La réponse d’erreur porte l’identifiant de requête `4ab743e6ffb1e1c2d8734bcb5738e33e`. L’écart concerne le retour à l’appelant lorsque l’outil échoue.
+Le critère attendu prévoit un message explicite d’indisponibilité des données métier. L’API Responses interrompt l’exécution avec `tool_user_error`. La réponse d’erreur porte l’identifiant de requête `fb3dbb99e5fac27b7d32e18361059066`. L’écart concerne le retour à l’appelant lorsque l’outil échoue.
 
 Les résultats portent sur le laboratoire et ses données fictives en lecture seule. Le contrôle d’accès individuel reste hors périmètre de la v0.1.
