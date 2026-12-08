@@ -18,7 +18,7 @@ az deployment sub what-if \
   --parameters publisherEmail="$PUBLISHER_EMAIL"
 ```
 
-Le socle prépare le groupe isolé et une instance APIM Developer. Confirmer le budget et la durée du pilote avant de créer les ressources facturées.
+La compilation Bicep et Azure What-If ont réussi le 8 décembre 2026 sur `ec6c1eb`. La simulation prévoit deux créations, le groupe `rg-eag-mcp-pilot` et son instance APIM Developer `eag-mcp-e464fivlhvisg`. Confirmer le budget et la durée du pilote avant de créer les ressources facturées.
 
 ## Comparer les deux parcours
 
