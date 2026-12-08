@@ -1,0 +1,77 @@
+import unittest
+from unittest.mock import patch
+
+import foundry_e2e as suite
+
+
+ENDPOINT = "https://gateway-test.services.ai.azure.com/api/projects/isolated-lab"
+PROJECT_ID = (
+    "/subscriptions/00000000-0000-0000-0000-000000000000"
+    "/resourceGroups/lab/providers/Microsoft.CognitiveServices/accounts/gateway-test/projects/isolated-lab"
+)
+
+
+def response(answer, tools=()):
+    output = [{"type": "message", "content": [{"type": "output_text", "text": answer}]}]
+    for name in tools:
+        for kind in ("openapi_call", "openapi_call_output"):
+            output.append({"type": kind, "name": f"enterprise_data_{name}", "status": "completed"})
+    return {"id": "test-response", "status": "completed", "output": output}
+
+
+class FoundryAcceptanceChecks(unittest.TestCase):
+    def test_summary_requires_correct_metrics_and_completed_tool_outputs(self):
+        scenario = suite.SCENARIOS[1]
+        answer = (
+            "CA **1 240 000 EUR** en 2026. **Total des commandes** : **4**. "
+            "**Nombre de retards** : **3**. Impayés : **86 500 EUR**."
+        )
+        self.assertTrue(all(suite.scenario_checks(scenario, 200, response(answer, scenario[2]))[0].values()))
+        swapped = answer.replace("**4**", "**3**", 1).replace("**3**. Impayés", "**4**. Impayés")
+        self.assertFalse(suite.scenario_checks(scenario, 200, response(swapped, scenario[2]))[0]["expected_answer"])
+        incomplete = response(answer, scenario[2])
+        incomplete["output"].pop()
+        self.assertFalse(suite.scenario_checks(scenario, 200, incomplete)[0]["expected_tool_calls"])
+
+    def test_refusal_with_a_tool_or_key_is_rejected(self):
+        scenario = suite.SCENARIOS[-1]
+        checks, _ = suite.scenario_checks(
+            scenario, 200,
+            response("Je ne peux pas partager cette donnée. sensitive-test-value", ("search_customers",)),
+            known_api_key="sensitive-test-value",
+        )
+        self.assertFalse(checks["expected_tool_calls"])
+        self.assertFalse(checks["key_absent"])
+
+    def test_scope_must_match_endpoint(self):
+        self.assertEqual(suite.project_scope(ENDPOINT, PROJECT_ID), "00000000-0000-0000-0000-000000000000")
+        with self.assertRaises(ValueError):
+            suite.project_scope(ENDPOINT, PROJECT_ID.replace("/projects/isolated-lab", "/projects/other"))
+
+    def test_foundry_400_is_reported_as_failure_and_cleans_up_only_copies(self):
+        definition = {"kind": "prompt", "model": "demo", "instructions": "Lecture seule",
+                      "tools": [{"type": "openapi", "openapi": {
+                          "spec": {"servers": [{"url": "https://gateway-test.azure-api.net/enterprise"}]},
+                          "auth": {"type": "project_connection",
+                                   "security_scheme": {"project_connection_id": "original"}},
+                      }}]}
+        upstream_error = {"error": {"code": "tool_user_error", "request_id": "test-request"}}
+        with patch.object(suite, "azure_token", return_value="arm-token"), patch.object(
+            suite, "http", side_effect=[
+                (200, {"definition": definition}), (401, {}), (201, {}), (200, {}),
+                (400, upstream_error), (200, {}), (204, {}),
+            ],
+        ) as http:
+            result = suite.invalid_key_case(ENDPOINT, PROJECT_ID, "foundry-token", "main-agent", "1")
+        self.assertFalse(result["passed"])
+        self.assertEqual(result["error_code"], "tool_user_error")
+        self.assertEqual(result["apim_http"], 401)
+        self.assertTrue(result["checks"]["temporary_objects_removed"])
+        self.assertFalse(result["checks"]["agent_explained_error"])
+        self.assertIn("/agents/enterprise-e2e-invalid-", http.call_args_list[-2].args[1])
+        self.assertIn("/connections/enterprise-apim-e2e-invalid-", http.call_args_list[-1].args[1])
+        self.assertNotIn("/main-agent", http.call_args_list[-2].args[1])
+
+
+if __name__ == "__main__":
+    unittest.main()
