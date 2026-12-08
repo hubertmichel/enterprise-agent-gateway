@@ -27,7 +27,7 @@ resource env 'Microsoft.App/managedEnvironments@2024-03-01' = {
   name: '${prefix}-env'
   location: location
   properties: {
-    appLogsConfiguration: { destination: 'none' }
+    appLogsConfiguration: { destination: 'azure-monitor' }
   }
 }
 resource apim 'Microsoft.ApiManagement/service@2024-05-01' = {
