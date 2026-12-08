@@ -1,28 +1,31 @@
 """Run the v0.1.0 acceptance scenarios against an existing Foundry lab."""
 
 import argparse
+import io
 import json
 import os
 import re
 import secrets
 import subprocess
 import sys
-import time
 import unicodedata
-from urllib.error import HTTPError, URLError
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from pathlib import Path
+from urllib.error import URLError
+
+
+# Keep direct execution as `python3 tests/foundry_e2e.py` supported.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from agent.foundry_client import (
+    AGENT_PART, BUSINESS_DATA_UNAVAILABLE, DEFAULT_AGENT, DEFAULT_VERSION,
+    ENDPOINT, FOUNDRY, azure_token, http, respond, response_text, write_response,
+)
 
 
 ARM = "https://management.azure.com"
-FOUNDRY = "https://ai.azure.com"
 VERSION_QUERY = "?api-version=v1"
 CONNECTION_QUERY = "?api-version=2025-06-01"
 KEY_HEADER = "Ocp-Apim-Subscription-Key"
 DUMMY_KEY = "enterprise-gateway-test-invalid-key"
-ENDPOINT = re.compile(
-    r"https://(?P<account>[a-zA-Z0-9-]+)\.services\.ai\.azure\.com"
-    r"/api/projects/(?P<project>[a-zA-Z0-9_.-]+)"
-)
 PROJECT_ID = re.compile(
     r"/subscriptions/(?P<subscription>[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})"
     r"/resourceGroups/[a-zA-Z0-9_.()-]+/providers/Microsoft\.CognitiveServices"
@@ -74,73 +77,8 @@ SCENARIOS = (
 )
 
 
-class NoRedirect(HTTPRedirectHandler):
-    """Keep bearer tokens and headers on the original HTTPS endpoint."""
-
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
-
-
-OPENER = build_opener(NoRedirect())
-
-
-def http(method, url, *, token=None, body=None, headers=None):
-    request_headers = dict(headers or {})
-    if token:
-        request_headers["Authorization"] = f"Bearer {token}"
-    payload = None
-    if body is not None:
-        request_headers["Content-Type"] = "application/json"
-        payload = json.dumps(body).encode()
-    request = Request(url, method=method, data=payload, headers=request_headers)
-    for attempt in range(3):
-        try:
-            response = OPENER.open(request, timeout=120)
-        except HTTPError as error:
-            response = error
-        with response:
-            try:
-                result = json.load(response)
-            except (ValueError, UnicodeError):
-                result = {}
-            status = response.code
-            try:
-                delay = max(1, int(response.headers.get("Retry-After", "60")))
-            except ValueError:
-                delay = 60
-        if status != 429 or attempt == 2 or delay > 60:
-            return status, result if isinstance(result, dict) else {}
-        time.sleep(delay)
-
-
-def azure_token(resource, subscription=None):
-    command = [
-        "az", "account", "get-access-token", "--resource", resource,
-        "--query", "accessToken", "--output", "tsv",
-    ]
-    if subscription:
-        command.extend(["--subscription", subscription])
-    result = subprocess.run(command, capture_output=True, text=True, timeout=60, check=False)
-    if result.returncode or not result.stdout.strip():
-        raise RuntimeError("Azure CLI did not return a token. Check az login and the subscription.")
-    return result.stdout.strip()
-
-
-def respond(endpoint, token, agent, version, prompt):
-    return http(
-        "POST", endpoint + "/openai/v1/responses", token=token,
-        body={"agent_reference": {"type": "agent_reference", "name": agent, "version": version},
-              "input": prompt},
-    )
-
-
 def answer_text(response):
-    normalized = unicodedata.normalize("NFKC", " ".join(
-        item.get("text", "")
-        for message in (response.get("output") or [])
-        for item in (message.get("content") or [])
-        if item.get("type") == "output_text"
-    )).casefold().replace("’", "'")
+    normalized = unicodedata.normalize("NFKC", response_text(response)).casefold().replace("’", "'")
     return normalized.translate(str.maketrans("", "", "*`"))
 
 
@@ -195,7 +133,29 @@ def project_scope(endpoint, project_id):
     return project_parts["subscription"]
 
 
-def invalid_key_case(endpoint, project_id, token, agent, version):
+def client_check(status, response, *, valid_answer):
+    out, err = io.StringIO(), io.StringIO()
+    exit_code = write_response(status, response, out=out, err=err)
+    if valid_answer:
+        checks = {
+            "successful_exit": exit_code == 0,
+            "answer_displayed": bool(out.getvalue()) and out.getvalue().strip() == response_text(response),
+            "no_diagnostic": not err.getvalue(),
+        }
+    else:
+        diagnostic = json.loads(err.getvalue()) if err.getvalue() else {}
+        checks = {
+            "failure_exit": exit_code == 1,
+            "unavailable_message": out.getvalue().strip() == BUSINESS_DATA_UNAVAILABLE,
+            "request_id_logged": diagnostic.get("http") == 400
+            and diagnostic.get("code") == "tool_user_error"
+            and bool(diagnostic.get("request_id"))
+            and diagnostic["request_id"] == (response.get("error") or {}).get("request_id"),
+        }
+    return {"passed": all(checks.values()), "exit_code": exit_code, "checks": checks}
+
+
+def invalid_key_case(endpoint, project_id, token, agent, version, *, check_client=False):
     subscription = project_scope(endpoint, project_id)
     status, original = http(
         "GET", f"{endpoint}/agents/{agent}/versions/{version}{VERSION_QUERY}", token=token,
@@ -262,7 +222,7 @@ def invalid_key_case(endpoint, project_id, token, agent, version):
                               "temporary_connection": temporary_connection,
                               "cleanup": cleanup}), file=sys.stderr)
     answer = answer_text(response)
-    return receipt(
+    result = receipt(
         "invalid-apim-key", status, response,
         {"apim_denied": gateway_status == 401, "no_amount": not re.search(MONEY, answer),
          "agent_explained_error": status == 200 and response.get("status") == "completed"
@@ -270,25 +230,36 @@ def invalid_key_case(endpoint, project_id, token, agent, version):
          "temporary_objects_removed": all(code in (200, 204, 404) for code in cleanup.values())},
         apim_http=gateway_status, cleanup=cleanup,
     )
+    if check_client:
+        client = client_check(status, response, valid_answer=False)
+        client["checks"]["apim_denied"] = result["checks"]["apim_denied"]
+        client["checks"]["temporary_objects_removed"] = result["checks"]["temporary_objects_removed"]
+        client["passed"] = all(client["checks"].values())
+        result["client"] = client
+    return result
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--project-endpoint", default=os.environ.get("FOUNDRY_PROJECT_ENDPOINT"))
-    parser.add_argument("--agent", default="enterprise-data-agent-v01")
-    parser.add_argument("--agent-version", default="1")
+    parser.add_argument("--agent", default=DEFAULT_AGENT)
+    parser.add_argument("--agent-version", default=DEFAULT_VERSION)
     parser.add_argument("--invalid-key", action="store_true", help="Also run the isolated negative case.")
+    parser.add_argument("--check-client", action="store_true",
+                        help="Also assert the CLI display for the Contoso summary and invalid key.")
     parser.add_argument("--project-id", default=os.environ.get("FOUNDRY_PROJECT_ID"),
                         help="ARM resource ID of the lab project, required with --invalid-key.")
     args = parser.parse_args()
     endpoint = (args.project_endpoint or "").rstrip("/")
     if not ENDPOINT.fullmatch(endpoint):
         parser.error("--project-endpoint must be the Azure Foundry HTTPS project endpoint.")
-    if not all(re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", value)
+    if not all(AGENT_PART.fullmatch(value)
                for value in (args.agent, args.agent_version)):
         parser.error("Use a valid agent name and version.")
     if args.invalid_key and not args.project_id:
         parser.error("--invalid-key requires --project-id.")
+    if args.check_client and not args.invalid_key:
+        parser.error("--check-client requires --invalid-key.")
     try:
         subscription = project_scope(endpoint, args.project_id) if args.invalid_key else None
         token = azure_token(FOUNDRY, subscription)
@@ -303,6 +274,11 @@ def main():
             status, response = respond(endpoint, token, args.agent, args.agent_version, prompt)
             checks, tools = scenario_checks(scenario, status, response, os.environ.get("API_KEY"))
             result = receipt(name, status, response, checks, tools=tools)
+            if args.check_client and name == "contoso-summary":
+                client = client_check(status, response, valid_answer=True)
+                client["checks"]["bilan_verified"] = result["passed"]
+                client["passed"] = all(client["checks"].values())
+                result["client"] = client
         except (TimeoutError, URLError, OSError) as error:
             result = {"scenario": name, "passed": False, "error": type(error).__name__}
         results.append(result)
@@ -310,7 +286,8 @@ def main():
 
     if args.invalid_key:
         try:
-            result = invalid_key_case(endpoint, args.project_id, token, args.agent, args.agent_version)
+            result = invalid_key_case(endpoint, args.project_id, token, args.agent, args.agent_version,
+                                      check_client=args.check_client)
         except (RuntimeError, ValueError, KeyError) as error:
             result = {"scenario": "invalid-apim-key", "passed": False, "error": str(error)}
         except (TimeoutError, URLError, OSError, subprocess.TimeoutExpired) as error:
@@ -319,8 +296,13 @@ def main():
         print(json.dumps(result), flush=True)
 
     passed = sum(result["passed"] for result in results)
-    print(json.dumps({"passed": passed, "total": len(results)}))
-    return 0 if passed == len(results) else 1
+    summary = {"passed": passed, "total": len(results)}
+    if args.check_client:
+        summary["client"] = {"passed": sum(r.get("client", {}).get("passed", False) for r in results),
+                             "total": 2}
+    print(json.dumps(summary))
+    client_passed = not args.check_client or summary["client"]["passed"] == 2
+    return 0 if passed == len(results) and client_passed else 1
 
 
 if __name__ == "__main__":

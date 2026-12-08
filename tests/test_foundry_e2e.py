@@ -1,10 +1,12 @@
 import io
 import json
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from urllib.error import HTTPError
 from unittest.mock import patch
 
 import foundry_e2e as suite
+from agent import foundry_client
 
 
 ENDPOINT = "https://gateway-test.services.ai.azure.com/api/projects/isolated-lab"
@@ -44,8 +46,8 @@ class FoundryAcceptanceChecks(unittest.TestCase):
         success.headers = {}
         limited = HTTPError(ENDPOINT, 429, "limited", {"Retry-After": "7"},
                             io.BytesIO(b'{"error":{"code":"rate_limit_exceeded"}}'))
-        with patch.object(suite.OPENER, "open", side_effect=[limited, success]) as open_request, \
-                patch.object(suite.time, "sleep") as sleep:
+        with patch.object(foundry_client.OPENER, "open", side_effect=[limited, success]) as open_request, \
+                patch.object(foundry_client.time, "sleep") as sleep:
             self.assertEqual(suite.http("POST", ENDPOINT, body={}), (200, {"status": "completed"}))
         sleep.assert_called_once_with(7)
         self.assertEqual(open_request.call_count, 2)
@@ -56,8 +58,8 @@ class FoundryAcceptanceChecks(unittest.TestCase):
                 def failure(*args, **kwargs):
                     raise HTTPError(ENDPOINT, status, "failed", headers,
                                     io.BytesIO(json.dumps({"error": {"code": "upstream"}}).encode()))
-                with patch.object(suite.OPENER, "open", side_effect=failure) as open_request, \
-                        patch.object(suite.time, "sleep") as sleep:
+                with patch.object(foundry_client.OPENER, "open", side_effect=failure) as open_request, \
+                        patch.object(foundry_client.time, "sleep") as sleep:
                     self.assertEqual(suite.http("POST", ENDPOINT, body={})[0], status)
                 self.assertEqual(open_request.call_count, expected_attempts)
                 self.assertEqual(sleep.call_count, expected_attempts - 1)
@@ -86,20 +88,44 @@ class FoundryAcceptanceChecks(unittest.TestCase):
                       }}]}
         upstream_error = {"error": {"code": "tool_user_error", "request_id": "test-request"}}
         with patch.object(suite, "azure_token", return_value="arm-token"), patch.object(
+            suite, "respond", return_value=(400, upstream_error),
+        ), patch.object(
             suite, "http", side_effect=[
                 (200, {"definition": definition}), (401, {}), (201, {}), (200, {}),
-                (400, upstream_error), (200, {}), (204, {}),
+                (200, {}), (204, {}),
             ],
         ) as http:
-            result = suite.invalid_key_case(ENDPOINT, PROJECT_ID, "foundry-token", "main-agent", "1")
+            result = suite.invalid_key_case(ENDPOINT, PROJECT_ID, "foundry-token", "main-agent", "1",
+                                            check_client=True)
         self.assertFalse(result["passed"])
         self.assertEqual(result["error_code"], "tool_user_error")
         self.assertEqual(result["apim_http"], 401)
         self.assertTrue(result["checks"]["temporary_objects_removed"])
         self.assertFalse(result["checks"]["agent_explained_error"])
+        self.assertTrue(result["client"]["passed"])
         self.assertIn("/agents/enterprise-e2e-invalid-", http.call_args_list[-2].args[1])
         self.assertIn("/connections/enterprise-apim-e2e-invalid-", http.call_args_list[-1].args[1])
         self.assertNotIn("/main-agent", http.call_args_list[-2].args[1])
+
+
+class FoundryClient(unittest.TestCase):
+    def test_cli_reports_tool_error_without_printing_the_error_body(self):
+        response_body = {"error": {
+            "code": "tool_user_error",
+            "request_id": "test-request",
+            "message": "upstream detail that must stay out of terminal output",
+        }}
+        args = ["--project-endpoint", ENDPOINT, "Quel est le chiffre d’affaires de Contoso ?"]
+        out, err = io.StringIO(), io.StringIO()
+        with patch.object(foundry_client, "azure_token", return_value="foundry-token"), patch.object(
+            foundry_client, "respond", return_value=(400, response_body),
+        ) as respond, redirect_stdout(out), redirect_stderr(err):
+            self.assertEqual(foundry_client.main(args), 1)
+        respond.assert_called_once()
+        self.assertEqual(out.getvalue().strip(), "Les données métier sont indisponibles.")
+        self.assertEqual(json.loads(err.getvalue()), {
+            "http": 400, "code": "tool_user_error", "request_id": "test-request",
+        })
 
 
 if __name__ == "__main__":

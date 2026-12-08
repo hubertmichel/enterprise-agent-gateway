@@ -84,7 +84,18 @@ Vérifier notamment le refus des appels directs à `/customers` sur le backend, 
 4. Coller le contenu de `.generated/foundry-openapi.json` dans le champ du schéma OpenAPI. Ce fichier contient l'URL APIM et le nom du header, jamais sa valeur. Enregistrer l'outil et l'ajouter à l'agent ; enregistrer la version de l'agent.
 5. Dans le Playground, demander « Fais un bilan commercial de Contoso : CA, commandes en retard et factures impayées ». Contrôler les appels et leur réponse dans les traces.
 
-Résultats attendus : 1 240 000 EUR de CA 2026, 4 commandes dont 3 en retard, 86 500 EUR de factures impayées. Les résultats sont fictifs et ne sont pas un test Azure déjà exécuté. Voir `docs/validation.md` pour les autres cas et les critères de recette.
+Le jeu de données fictif contient 1 240 000 EUR de CA pour 2026, 4 commandes dont 3 en retard et 86 500 EUR de factures impayées. Voir [la recette Azure](docs/validation.md) pour les résultats observés.
+
+### Interroger l’agent depuis un terminal
+
+Depuis la racine du dépôt, avec Python 3.10+ et Azure CLI connecté au lab :
+
+```bash
+export FOUNDRY_PROJECT_ENDPOINT='<point-de-terminaison-HTTPS-du-projet>'
+python3 agent/foundry_client.py "Fais le bilan commercial de Contoso. Donne le chiffre d’affaires et son année, le nombre de commandes et de retards, et le montant total des factures impayées en euros."
+```
+
+Le client affiche le texte de la réponse sur la sortie standard. Si l’API Responses renvoie `400 tool_user_error`, le client affiche « Les données métier sont indisponibles. », écrit le statut, le code et l’identifiant de requête disponible sur la sortie d’erreur et retourne `1`. Les options `--agent` et `--agent-version` sélectionnent la version du lab.
 
 ## 7. Nettoyage et sécurité
 
