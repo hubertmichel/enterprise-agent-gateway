@@ -1,0 +1,23 @@
+name: Tag the validated v0.1.0
+on:
+  push:
+    branches: [release/v0.1.0]
+    paths: [.github/workflows/tag-v0.1.0.yml]
+permissions: {}
+jobs:
+  tag:
+    if: github.repository == 'hubertmichel/enterprise-agent-gateway'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Create tag at the validated commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_COMMIT: a933205d3581b27e5600944775201c89403cbfbd
+        shell: bash
+        run: |
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$RELEASE_COMMIT"
+          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
+            -f ref=refs/tags/v0.1.0 -f "sha=$RELEASE_COMMIT" \
+            --jq '{ref, sha: .object.sha}'
