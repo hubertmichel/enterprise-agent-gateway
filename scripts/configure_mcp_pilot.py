@@ -43,6 +43,10 @@ def main():
     parser.add_argument("--source-group", default="rg-enterprise-agent-lab")
     parser.add_argument("--source-apim", required=True)
     parser.add_argument("--backend-app", default="eag-api")
+    parser.add_argument(
+        "--entra", nargs=3, metavar=("TENANT_ID", "MCP_APP_ID", "FOUNDRY_CLIENT_ID"),
+        help="Create the Entra MCP endpoint using the tenant, API app and Foundry project client IDs.",
+    )
     args = parser.parse_args()
     if not SUBSCRIPTION.fullmatch(args.subscription) or not GATEWAY_NAME.fullmatch(args.pilot_apim):
         parser.error("The subscription and isolated pilot gateway name are required.")
@@ -50,6 +54,8 @@ def main():
         args.source_group, args.source_apim, args.backend_app,
     )):
         parser.error("Use the existing separate lab resource group and known resource names.")
+    if args.entra and not all(SUBSCRIPTION.fullmatch(value) for value in args.entra):
+        parser.error("--entra requires three GUIDs. Use the Foundry identity's client ID for FOUNDRY_CLIENT_ID.")
 
     arm_token = azure_token(ARM, args.subscription)
     pilot = checked_get(apim_scope(args.subscription, PILOT_GROUP, args.pilot_apim) + APIM_VERSION,
@@ -68,17 +74,23 @@ def main():
                           token=arm_token)
     if status != 200 or not isinstance(secret.get("value"), str) or len(secret["value"]) < 32:
         raise ValueError(f"Read lab backend named value: HTTP {status}, expected a valid secret.")
+    values = {
+        "backendUrl": {"value": "https://" + host},
+        "backendSecret": {"value": secret["value"]},
+        "restToolKey": {"value": secrets.token_hex(16)},
+    }
+    if args.entra:
+        tenant_id, app_id, client_id = args.entra
+        values["entraIdentity"] = {
+            "value": {"tenantId": tenant_id, "appId": app_id, "projectClientId": client_id},
+        }
     with tempfile.TemporaryDirectory(prefix="eag-mcp-parameters-") as temp_dir:
         parameters = Path(temp_dir) / "parameters.json"
         parameters.touch(mode=0o600)
         parameters.write_text(json.dumps({
             "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
             "contentVersion": "1.0.0.0",
-            "parameters": {
-                "backendUrl": {"value": "https://" + host},
-                "backendSecret": {"value": secret["value"]},
-                "restToolKey": {"value": secrets.token_hex(16)},
-            },
+            "parameters": values,
         }))
         done = subprocess.run([
             "az", "deployment", "group", "create", "--subscription", args.subscription,

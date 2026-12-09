@@ -9,8 +9,25 @@ param backendSecret string
 @minLength(32)
 param restToolKey string
 
+@sealed()
+type EntraIdentity = {
+  @minLength(36)
+  @maxLength(36)
+  tenantId: string
+  @minLength(36)
+  @maxLength(36)
+  appId: string
+  @minLength(36)
+  @maxLength(36)
+  projectClientId: string
+}
+
+@description('Identity settings for the dedicated Entra MCP endpoint. Omit to use the v0.2 subscription key endpoint.')
+param entraIdentity EntraIdentity? = null
+
+var useEntra = entraIdentity != null
 var restApiName = 'enterprise-data'
-var mcpApiName = 'enterprise-mcp'
+var mcpApiName = useEntra ? 'enterprise-mcp-entra' : 'enterprise-mcp'
 var tools = [
   { name: 'search_customers', description: 'Rechercher le client par son nom et récupérer son identifiant.' }
   { name: 'get_customer_revenue', description: 'Lire le chiffre d’affaires et son année pour le client.' }
@@ -18,7 +35,12 @@ var tools = [
   { name: 'get_unpaid_invoices', description: 'Lister les factures impayées du client et leurs montants.' }
 ]
 var backendPolicy = loadTextContent('../../apim/policy.xml')
-var mcpPolicyText = loadTextContent('mcp-policy.xml')
+var mcpPolicyText = useEntra ? loadTextContent('mcp-entra-policy.xml') : loadTextContent('mcp-policy.xml')
+var entraSettings = useEntra ? [
+  { name: 'enterprise-mcp-entra-tenant', value: toLower(entraIdentity.?tenantId ?? '') }
+  { name: 'enterprise-mcp-entra-app', value: toLower(entraIdentity.?appId ?? '') }
+  { name: 'enterprise-mcp-entra-client', value: toLower(entraIdentity.?projectClientId ?? '') }
+] : []
 
 resource apim 'Microsoft.ApiManagement/service@2024-05-01' existing = {
   name: 'eag-mcp-${uniqueString(resourceGroup().id)}'
@@ -69,15 +91,21 @@ resource restToolNamedValue 'Microsoft.ApiManagement/service/namedValues@2024-05
   properties: { displayName: 'enterprise-mcp-rest-key', secret: true, value: restToolKey }
 }
 
+resource entraNamedValues 'Microsoft.ApiManagement/service/namedValues@2024-05-01' = [for setting in entraSettings: {
+  parent: apim
+  name: setting.name
+  properties: { displayName: setting.name, secret: false, value: setting.value }
+}]
+
 resource mcpServer 'Microsoft.ApiManagement/service/apis@2025-09-01-preview' = {
   parent: apim
   name: mcpApiName
   properties: {
     type: 'mcp'
-    displayName: 'Enterprise Data MCP Pilot'
+    displayName: useEntra ? 'Enterprise Data MCP Entra Pilot' : 'Enterprise Data MCP Pilot'
     path: mcpApiName
     protocols: ['https']
-    subscriptionRequired: true
+    subscriptionRequired: !useEntra
   }
 }
 
@@ -85,7 +113,7 @@ resource mcpPolicy 'Microsoft.ApiManagement/service/apis/policies@2025-09-01-pre
   parent: mcpServer
   name: 'policy'
   properties: { format: 'rawxml', value: mcpPolicyText }
-  dependsOn: [restToolSubscription, restToolNamedValue]
+  dependsOn: [restToolSubscription, restToolNamedValue, entraNamedValues]
 }
 
 // Attaching a tool updates the MCP server, so these writes must be sequential.
@@ -102,7 +130,7 @@ resource mcpTools 'Microsoft.ApiManagement/service/apis/tools@2025-09-01-preview
   dependsOn: [restPolicy, mcpPolicy]
 }]
 
-resource pilotSubscription 'Microsoft.ApiManagement/service/subscriptions@2024-05-01' = {
+resource pilotSubscription 'Microsoft.ApiManagement/service/subscriptions@2024-05-01' = if (!useEntra) {
   parent: apim
   name: 'enterprise-mcp-pilot'
   properties: {

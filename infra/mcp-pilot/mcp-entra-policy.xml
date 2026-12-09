@@ -1,0 +1,22 @@
+<policies>
+  <inbound>
+    <base />
+    <validate-azure-ad-token tenant-id="{{enterprise-mcp-entra-tenant}}" failed-validation-httpcode="401">
+      <client-application-ids>
+        <application-id>{{enterprise-mcp-entra-client}}</application-id>
+      </client-application-ids>
+      <audiences>
+        <audience>{{enterprise-mcp-entra-app}}</audience>
+        <audience>api://{{enterprise-mcp-entra-app}}</audience>
+      </audiences>
+    </validate-azure-ad-token>
+    <set-header name="Authorization" exists-action="delete" />
+    <set-header name="Ocp-Apim-Subscription-Key" exists-action="override">
+      <value>{{enterprise-mcp-rest-key}}</value>
+    </set-header>
+    <set-query-parameter name="subscription-key" exists-action="delete" />
+  </inbound>
+  <backend><base /></backend>
+  <outbound><base /></outbound>
+  <on-error><base /></on-error>
+</policies>
