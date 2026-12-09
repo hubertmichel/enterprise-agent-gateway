@@ -1,0 +1,111 @@
+{
+  "test_date": "2026-12-09",
+  "timezone": "Europe/Paris",
+  "implementation_commit": "e74ebd489681a53b894db3f100c63a26e037abd3",
+  "environment": {
+    "region": "westeurope",
+    "azure_gateway_sku": "Developer",
+    "pilot_resource_group": "rg-eag-mcp-pilot-entra",
+    "foundry_project": "eag-foundry-lab",
+    "reference_agent": "enterprise-data-agent-v01",
+    "reference_agent_version": "1",
+    "data": "fictitious-contoso",
+    "mcp_path": "/enterprise-mcp-entra/mcp",
+    "foundry_connection_auth": "ProjectManagedIdentity"
+  },
+  "provisioning": {
+    "gateway_deployment": "eag-mcp-entra-v03",
+    "gateway_requested_at_utc": "2026-12-09T11:00:19Z",
+    "gateway_succeeded_at_utc": "2026-12-09T11:29:59Z",
+    "gateway_provisioning_seconds": 1780,
+    "configuration_deployment": "eag-mcp-pilot-config",
+    "configuration_succeeded_at_utc": "2026-12-09T11:30:35.447992Z"
+  },
+  "e2e": {
+    "started_at_utc": "2026-12-09T11:30:40Z",
+    "finished_at_utc": "2026-12-09T11:31:59Z",
+    "exit_code": 0,
+    "summary": {
+      "passed": 3,
+      "total": 3
+    },
+    "receipts": [
+      {
+        "scenario": "apim-mcp-entra-auth",
+        "passed": true,
+        "missing_token_http": 401,
+        "invalid_token_http": 401,
+        "checks": {
+          "requires_bearer_token": true,
+          "rejects_invalid_bearer_token": true
+        }
+      },
+      {
+        "scenario": "foundry-openapi-contoso",
+        "passed": true,
+        "http": 200,
+        "checks": {
+          "response_completed": true,
+          "expected_tool_calls": true,
+          "expected_answer": true
+        },
+        "tools": [
+          "search_customers",
+          "get_customer_revenue",
+          "get_customer_orders",
+          "get_unpaid_invoices"
+        ]
+      },
+      {
+        "scenario": "foundry-mcp-entra-contoso",
+        "passed": true,
+        "http": 200,
+        "checks": {
+          "temporary_objects_removed": true,
+          "response_completed": true,
+          "expected_answer": true,
+          "expected_mcp_calls": true
+        },
+        "tools": [
+          "search_customers",
+          "get_customer_revenue",
+          "get_customer_orders",
+          "get_unpaid_invoices"
+        ],
+        "cleanup": {
+          "agent": {
+            "delete_http": 200,
+            "get_http": 404
+          },
+          "connection": {
+            "delete_http": 200,
+            "get_http": 404
+          }
+        }
+      }
+    ]
+  },
+  "expected_contoso": {
+    "client_id": "C001",
+    "revenue_year": 2026,
+    "currency": "EUR",
+    "revenue": 1240000,
+    "orders": 4,
+    "late_orders": 3,
+    "unpaid_invoice_total": 86500
+  },
+  "github_actions": {
+    "run_id": 48286283390,
+    "conclusion": "success"
+  },
+  "cleanup": {
+    "pilot_deletion_requested_at_utc": "2026-12-09T11:32:15Z",
+    "pilot_deletion_verified_at_utc": "2026-12-09T11:36:33Z",
+    "pilot_group_exists": false,
+    "reference_group_exists": true,
+    "entra_application_exists": false,
+    "entra_service_principal_exists": false,
+    "elapsed_from_gateway_request_seconds": 2174,
+    "approved_window_hours": 24
+  }
+}
