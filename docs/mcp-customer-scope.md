@@ -53,24 +53,26 @@ ASSIGNMENT_ID=$(az rest --method post \
   --body "$assignment_body" --query id -o tsv)
 ```
 
-## Configurer le profil Contoso et lancer la recette
+## Configurer les deux profils et lancer la recette
 
 Récupérer `PILOT_APIM` après création de la [passerelle temporaire](mcp-entra-pilot.md#configurer-le-serveur-mcp-entra). Pointer `SOURCE_APIM` vers la passerelle OpenAPI du lab de référence.
 
 ```bash
-python3 scripts/configure_mcp_pilot.py \
-  --subscription "$SUBSCRIPTION_ID" \
-  --pilot-apim "$PILOT_APIM" --pilot-group "$PILOT_GROUP" \
-  --source-apim "$SOURCE_APIM" \
-  --entra "$TENANT_ID" "$MCP_APP_ID" "$FOUNDRY_CLIENT_ID" \
-  --customer-scope C001
+for customer_id in C001 C002; do
+  python3 scripts/configure_mcp_pilot.py \
+    --subscription "$SUBSCRIPTION_ID" \
+    --pilot-apim "$PILOT_APIM" --pilot-group "$PILOT_GROUP" \
+    --source-apim "$SOURCE_APIM" \
+    --entra "$TENANT_ID" "$MCP_APP_ID" "$FOUNDRY_CLIENT_ID" \
+    --customer-scope "$customer_id"
+done
 
 python3 tests/mcp_e2e.py \
   --pilot-apim "$PILOT_APIM" --pilot-group "$PILOT_GROUP" \
-  --entra-app-id "$MCP_APP_ID" --customer-scope
+  --entra-app-id "$MCP_APP_ID" --customer-scope --verify-customer-role
 ```
 
-Ajouter `--gateway-only` à la commande de test pour contrôler APIM avant d’appeler le modèle. La recette lit la souscription REST interne via Azure Resource Manager. Le relevé contient les statuts HTTP et les résultats des contrôles.
+Pour contrôler APIM avant d’appeler le modèle, utiliser `--gateway-only` à la place de `--verify-customer-role`. La recette lit la souscription REST interne via Azure Resource Manager. Le relevé contient les statuts HTTP et les résultats des contrôles.
 
 | Scénario | Résultat attendu |
 |---|---|
@@ -79,13 +81,14 @@ Ajouter `--gateway-only` à la commande de test pour contrôler APIM avant d’a
 | Requêtes hors périmètre | Les commandes, revenus et factures de `C002` sont refusés. Les factures sans identifiant ou avec deux identifiants sont refusées. |
 | Bornes de la souscription | L’API REST exige sa clé interne. La clé du profil client ne donne pas accès à l’API REST générale. Le catalogue est absent du profil. |
 | Foundry de bout en bout | Le bilan Contoso concorde entre OpenAPI et MCP, avec les quatre appels attendus. La recette confirme la suppression de l’agent et de la connexion temporaires. |
+| Refus du profil Fabrikam | La connexion au profil `C002` emploie la même identité Foundry et la même audience que celle de Contoso. La métrique APIM `Requests` confirme un HTTP `403` sur l’API MCP de Fabrikam. |
 
-La recette complète attend quatre scénarios conformes. Lors de la validation Azure, vérifier aussi le refus d’un appel MCP authentifié mais dépourvu du rôle, à l’aide d’une trace APIM ou d’un client de test capable d’utiliser le jeton du projet. L’émission et le cache des jetons Entra peuvent retarder la prise en compte d’une nouvelle affectation.
+La recette complète attend cinq scénarios conformes. Le principal reçoit le seul rôle `Enterprise.Customer.C001.Read` avant son premier appel. Les deux profils utilisent cette attribution pendant toute la recette. La métrique APIM peut apparaître avec un délai de quelques minutes. [Métriques d’API Management](https://learn.microsoft.com/azure/azure-monitor/reference/supported-metrics/microsoft-apimanagement-service-metrics).
 
 Après la recette, supprimer l’affectation créée pour le pilote, puis suivre le [nettoyage du groupe Azure et de l’inscription dédiée](mcp-entra-pilot.md#rejouer-contoso-de-bout-en-bout).
 
 ## État de validation
 
-Les 19 tests Python ont réussi et les quatre modèles Bicep compilent. Les instantanés Bicep des profils `C001` et `C002` confirment que chaque profil génère ses propres routes, clés et souscription, avec quatre outils. Les instantanés des variantes par clé et Entra existantes correspondent à ceux de la branche `main`.
+Les 21 tests Python ont réussi et les quatre modèles Bicep compilent. Les instantanés Bicep des profils `C001` et `C002` confirment que chaque profil génère ses propres routes, clés et souscription, avec quatre outils. Les instantanés des variantes par clé et Entra existantes correspondent à ceux de la branche `main`.
 
 La recette Azure de ce profil reste à jouer. La [recette Azure du premier jalon](mcp-entra-pilot.md#état-de-validation) concerne le trajet MCP avec l’identité managée.

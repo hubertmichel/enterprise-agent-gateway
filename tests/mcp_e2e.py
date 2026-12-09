@@ -7,7 +7,9 @@ import re
 import secrets
 import sys
 import time
+from datetime import datetime, timezone
 from urllib.error import HTTPError
+from urllib.parse import urlencode
 from urllib.request import Request
 from uuid import UUID
 
@@ -23,6 +25,7 @@ PILOT_APIM = re.compile(r"eag-mcp-[a-z0-9]{13}")
 PILOT_GROUP_NAME = re.compile(r"rg-eag-mcp-pilot(?:-[a-z0-9][a-z0-9-]{0,62})?")
 APIM_QUERY = "?api-version=2024-05-01"
 ENTRA_CONNECTION_QUERY = "?api-version=2025-10-01-preview"
+FABRIKAM_MCP_API = "enterprise-mcp-customer-c002"
 SUMMARY = next(s for s in SCENARIOS if s[0] == "contoso-summary")
 EXPECTED_TOOLS = SUMMARY[2]
 SERVER_LABEL = "enterprise_mcp"
@@ -190,7 +193,8 @@ def probe_customer_scope(host, rest_key):
             "statuses": statuses, "checks": checks}
 
 
-def try_mcp_agent(endpoint, project_id, arm_token, foundry_token, definition, mcp_url, auth, *, invalid):
+def try_mcp_agent(endpoint, project_id, arm_token, foundry_token, definition, mcp_url, auth, *,
+                  invalid, prompt=None, scenario=None):
     suffix = secrets.token_hex(5)
     agent = f"eag-mcp-pilot-agent-{suffix}"
     connection = f"eag-mcp-pilot-conn-{suffix}"
@@ -219,7 +223,8 @@ def try_mcp_agent(endpoint, project_id, arm_token, foundry_token, definition, mc
             resources.pop()
         require_status(status, (200, 201), "Create temporary Foundry MCP agent")
         version = created.get("versions", {}).get("latest", {}).get("version", "1")
-        prompt = "Quel est le chiffre d’affaires de Contoso en euros ?" if invalid else SUMMARY[1]
+        if prompt is None:
+            prompt = "Quel est le chiffre d’affaires de Contoso en euros ?" if invalid else SUMMARY[1]
         status, response = respond(endpoint, foundry_token, agent, version, prompt)
     finally:
         for name, url, token in reversed(resources):
@@ -254,10 +259,64 @@ def try_mcp_agent(endpoint, project_id, arm_token, foundry_token, definition, mc
             item.get("status") in (None, "completed") and not item.get("error") and item.get("output")
             for item in calls
         )
-    scenario = "foundry-mcp-entra-contoso" if uses_entra else "foundry-mcp-contoso"
-    return receipt("foundry-mcp-invalid-key" if invalid else scenario, status, response,
+    if scenario is None:
+        scenario = "foundry-mcp-entra-contoso" if uses_entra else "foundry-mcp-contoso"
+        if invalid:
+            scenario = "foundry-mcp-invalid-key"
+    return receipt(scenario, status, response,
                    checks, tools=names, cleanup=cleanup,
                    message_available=bool(answer) if invalid else None)
+
+
+def fabrikam_forbidden_requests(pilot_id, arm_token, start, end):
+    query = urlencode({
+        "api-version": "2023-10-01",
+        "metricnames": "Requests",
+        "aggregation": "Total",
+        "interval": "PT1M",
+        "timespan": f"{start.isoformat()}/{end.isoformat()}",
+        "$filter": "ApiId eq '*' and GatewayResponseCode eq '403'",
+    })
+    status, metrics = http("GET", f"{ARM}{pilot_id}/providers/Microsoft.Insights/metrics?{query}", token=arm_token)
+    if status != 200:
+        return status, 0
+    count = 0
+    for metric in metrics.get("value", []):
+        if metric.get("name", {}).get("value", "").casefold() != "requests":
+            continue
+        for series in metric.get("timeseries", []):
+            dimensions = {item["name"]["value"].casefold(): str(item["value"])
+                          for item in series.get("metadatavalues", [])}
+            api = dimensions.get("apiid", "").rsplit("/", 1)[-1].split(";", 1)[0].casefold()
+            if api == FABRIKAM_MCP_API and dimensions.get("gatewayresponsecode") == "403":
+                count += sum(point.get("total") or 0 for point in series.get("data", []))
+    return status, int(count)
+
+
+def verify_customer_role(endpoint, project_id, arm_token, foundry_token, definition, host, pilot_id, auth):
+    start = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+    result = try_mcp_agent(
+        endpoint, project_id, arm_token, foundry_token, definition, f"{host}/{FABRIKAM_MCP_API}/mcp", auth,
+        invalid=True, prompt="Quel est le chiffre d’affaires de Fabrikam en euros ?",
+        scenario="foundry-mcp-fabrikam-role-denied",
+    )
+    count = 0
+    metric_status = None
+    if result["passed"]:
+        # Platform metrics arrive asynchronously after the gateway request.
+        for attempt in range(25):
+            metric_status, count = fabrikam_forbidden_requests(
+                pilot_id, arm_token, start, datetime.now(timezone.utc),
+            )
+            if count or metric_status not in (200, 404, 429, 500, 502, 503) or attempt == 24:
+                break
+            time.sleep(15)
+    result["checks"]["apim_fabrikam_403_observed"] = count > 0
+    result["passed"] = all(result["checks"].values())
+    result["apim_metric"] = {"api": FABRIKAM_MCP_API, "gateway_http": 403,
+                             "requests": count, "query_http": metric_status,
+                             "window_start_utc": start.isoformat()}
+    return result
 
 
 def main():
@@ -269,6 +328,8 @@ def main():
     parser.add_argument("--entra-app-id", type=UUID, help="API app ID for the Entra MCP endpoint.")
     parser.add_argument("--customer-scope", action="store_true",
                         help="Verify the customer-scoped Entra pilot configured for Contoso (C001).")
+    parser.add_argument("--verify-customer-role", action="store_true",
+                        help="Also verify that the same Foundry identity is refused on the C002 MCP profile.")
     parser.add_argument("--gateway-only", action="store_true", help="Verify only the protected MCP data plane.")
     args = parser.parse_args()
     if not PILOT_APIM.fullmatch(args.pilot_apim):
@@ -277,6 +338,8 @@ def main():
         parser.error("Use rg-eag-mcp-pilot or an isolated group with the rg-eag-mcp-pilot- prefix.")
     if args.customer_scope and args.entra_app_id is None:
         parser.error("--customer-scope requires --entra-app-id.")
+    if args.verify_customer_role and (not args.customer_scope or args.gateway_only):
+        parser.error("--verify-customer-role requires the full --customer-scope recipe.")
     endpoint = (args.project_endpoint or "").rstrip("/")
     project_id = args.project_id or ""
     subscription = project_scope(endpoint, project_id)
@@ -332,6 +395,16 @@ def main():
                                invalid=invalid)
         results.append(result)
         print(json.dumps(result), flush=True)
+    if args.verify_customer_role:
+        if all(result["passed"] for result in results):
+            denial = verify_customer_role(
+                endpoint, project_id, arm_token, foundry_token, definition, host, pilot_id, auth_cases[0][0],
+            )
+        else:
+            denial = {"scenario": "foundry-mcp-fabrikam-role-denied", "passed": False,
+                      "skipped": "contoso_reference_failed"}
+        results.append(denial)
+        print(json.dumps(denial), flush=True)
     passed = sum(result["passed"] for result in results)
     print(json.dumps({"passed": passed, "total": len(results)}), flush=True)
     return 0 if passed == len(results) else 1

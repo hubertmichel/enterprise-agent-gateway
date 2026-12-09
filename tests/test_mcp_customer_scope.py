@@ -4,6 +4,7 @@ import subprocess
 import unittest
 import xml.etree.ElementTree as ET
 from contextlib import redirect_stdout
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -21,6 +22,47 @@ APP_ID = "00000000-0000-0000-0000-000000000001"
 
 
 class CustomerScopeChecks(unittest.TestCase):
+    def test_metrics_count_only_fabrikam_gateway_denials(self):
+        def series(api, code, count):
+            return {"metadatavalues": [
+                {"name": {"value": "ApiId"}, "value": api},
+                {"name": {"value": "GatewayResponseCode"}, "value": code},
+            ], "data": [{"total": count}, {"total": None}]}
+
+        payload = {"value": [{"name": {"value": "Requests"}, "timeseries": [
+            series("enterprise-mcp-customer-c001", "403", 7),
+            series("enterprise-mcp-customer-c002", "401", 3),
+            series("/apis/enterprise-mcp-customer-c002;rev=1", "403", 2),
+        ]}]}
+        start = datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc)
+        end = start.replace(minute=1)
+        with patch.object(suite, "http", return_value=(200, payload)) as http:
+            self.assertEqual(suite.fabrikam_forbidden_requests("/pilot", "token", start, end), (200, 2))
+        self.assertIn("/pilot/providers/Microsoft.Insights/metrics?", http.call_args.args[1])
+        self.assertEqual(http.call_args.kwargs["token"], "token")
+
+    def test_role_denial_reuses_foundry_auth_and_requires_apim_403(self):
+        auth = {"authType": "ProjectManagedIdentity", "audience": f"api://{APP_ID}"}
+        scenario = {"passed": True, "checks": {"no_completed_tool_call": True}}
+        with patch.object(suite, "try_mcp_agent", return_value=scenario) as agent, patch.object(
+            suite, "fabrikam_forbidden_requests", return_value=(200, 1),
+        ):
+            result = suite.verify_customer_role(
+                ENDPOINT, PROJECT_ID, "arm", "foundry", {}, HOST, "/pilot", auth,
+            )
+        self.assertTrue(result["passed"])
+        self.assertEqual(result["apim_metric"]["requests"], 1)
+        self.assertEqual(agent.call_args.args[-2:], (HOST + "/enterprise-mcp-customer-c002/mcp", auth))
+        self.assertTrue(agent.call_args.kwargs["invalid"])
+        self.assertIn("Fabrikam", agent.call_args.kwargs["prompt"])
+
+        with patch.object(suite, "try_mcp_agent", return_value=scenario), patch.object(
+            suite, "fabrikam_forbidden_requests", return_value=(403, 0),
+        ):
+            self.assertFalse(suite.verify_customer_role(
+                ENDPOINT, PROJECT_ID, "arm", "foundry", {}, HOST, "/pilot", auth,
+            )["passed"])
+
     def test_role_gate_precedes_forwarding_to_the_scoped_subscription(self):
         inbound = ET.parse(POLICIES / "mcp-customer-policy.xml").getroot().find("inbound")
         validator = inbound.find("validate-azure-ad-token")
