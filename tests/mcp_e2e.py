@@ -20,6 +20,7 @@ from agent.foundry_client import DEFAULT_AGENT, DEFAULT_VERSION, OPENER
 
 
 PILOT_APIM = re.compile(r"eag-mcp-[a-z0-9]{13}")
+PILOT_GROUP_NAME = re.compile(r"rg-eag-mcp-pilot(?:-[a-z0-9][a-z0-9-]{0,62})?")
 APIM_QUERY = "?api-version=2024-05-01"
 ENTRA_CONNECTION_QUERY = "?api-version=2025-10-01-preview"
 SUMMARY = next(s for s in SCENARIOS if s[0] == "contoso-summary")
@@ -203,16 +204,19 @@ def main():
     parser.add_argument("--project-endpoint", default=os.environ.get("FOUNDRY_PROJECT_ENDPOINT"))
     parser.add_argument("--project-id", default=os.environ.get("FOUNDRY_PROJECT_ID"))
     parser.add_argument("--pilot-apim", required=True)
+    parser.add_argument("--pilot-group", default="rg-eag-mcp-pilot")
     parser.add_argument("--entra-app-id", type=UUID, help="API app ID for the Entra MCP endpoint.")
     parser.add_argument("--gateway-only", action="store_true", help="Verify only the protected MCP data plane.")
     args = parser.parse_args()
     if not PILOT_APIM.fullmatch(args.pilot_apim):
         parser.error("The isolated APIM pilot name is required.")
+    if not PILOT_GROUP_NAME.fullmatch(args.pilot_group):
+        parser.error("Use rg-eag-mcp-pilot or an isolated group with the rg-eag-mcp-pilot- prefix.")
     endpoint = (args.project_endpoint or "").rstrip("/")
     project_id = args.project_id or ""
     subscription = project_scope(endpoint, project_id)
     arm_token = azure_token(ARM, subscription)
-    pilot_id = f"/subscriptions/{subscription}/resourceGroups/rg-eag-mcp-pilot/providers/" \
+    pilot_id = f"/subscriptions/{subscription}/resourceGroups/{args.pilot_group}/providers/" \
                f"Microsoft.ApiManagement/service/{args.pilot_apim}"
     status, pilot = http("GET", ARM + pilot_id + APIM_QUERY, token=arm_token)
     require_status(status, (200,), "Read dedicated pilot APIM")

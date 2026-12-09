@@ -60,11 +60,13 @@ class EntraMcpAcceptanceChecks(unittest.TestCase):
         ) as http, patch.object(suite, "probe_gateway", return_value={"passed": True}) as probe:
             self.assertEqual(suite.main(), 0)
         self.assertIn("/subscriptions/enterprise-mcp-pilot/listSecrets", http.call_args.args[1])
+        self.assertIn("/resourceGroups/rg-eag-mcp-pilot/", http.call_args_list[0].args[1])
         probe.assert_called_once_with(f"https://{PILOT_APIM}.azure-api.net/enterprise-mcp/mcp", "v02-test-key")
 
     def test_entra_recipe_uses_project_identity_and_removes_temporary_objects(self):
         args = [
-            "mcp_e2e.py", "--pilot-apim", PILOT_APIM, "--project-id", PROJECT_ID,
+            "mcp_e2e.py", "--pilot-apim", PILOT_APIM, "--pilot-group", "rg-eag-mcp-pilot-entra",
+            "--project-id", PROJECT_ID,
             "--project-endpoint", ENDPOINT, "--entra-app-id", APP_ID,
         ]
         answer = "1 240 000 EUR en 2026. 4 commandes dont 3 en retard. 86 500 EUR impayés."
@@ -90,6 +92,7 @@ class EntraMcpAcceptanceChecks(unittest.TestCase):
         ) as http:
             self.assertEqual(suite.main(), 0)
         calls = http.call_args_list
+        self.assertIn("/resourceGroups/rg-eag-mcp-pilot-entra/", calls[0].args[1])
         connection = calls[2]
         self.assertTrue(connection.args[1].endswith(suite.ENTRA_CONNECTION_QUERY))
         self.assertEqual(connection.kwargs["body"]["properties"], {
