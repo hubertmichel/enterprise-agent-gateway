@@ -65,6 +65,8 @@ resource mcpPolicy 'Microsoft.ApiManagement/service/apis/policies@2025-09-01-pre
   dependsOn: [namedValue]
 }
 
+// Attaching a tool updates the MCP server, so these writes must be sequential.
+@batchSize(1)
 resource mcpTools 'Microsoft.ApiManagement/service/apis/tools@2025-09-01-preview' = [for tool in tools: {
   parent: mcpServer
   name: tool.name
