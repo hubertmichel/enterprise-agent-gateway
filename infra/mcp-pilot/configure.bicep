@@ -71,8 +71,8 @@ resource mcpTools 'Microsoft.ApiManagement/service/apis/tools@2025-09-01-preview
   properties: {
     displayName: tool.name
     description: tool.description
-    // APIM normalizes the OpenAPI operation IDs on import.
-    operationId: '${restApi.id}/operations/${replace(tool.name, '_', '-')}'
+    // Match the operation IDs imported by the pilot APIM instance.
+    operationId: '${restApi.id}/operations/${tool.name}'
   }
   dependsOn: [restPolicy, mcpPolicy]
 }]
