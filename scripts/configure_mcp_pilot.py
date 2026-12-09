@@ -17,6 +17,7 @@ from agent.foundry_client import azure_token, http
 
 ARM = "https://management.azure.com"
 PILOT_GROUP = "rg-eag-mcp-pilot"
+PILOT_GROUP_NAME = re.compile(r"rg-eag-mcp-pilot(?:-[a-z0-9][a-z0-9-]{0,62})?")
 DEPLOYMENT = "eag-mcp-pilot-config"
 APIM_VERSION = "?api-version=2024-05-01"
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._()-]{0,88}")
@@ -40,19 +41,28 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--subscription", required=True)
     parser.add_argument("--pilot-apim", required=True)
+    parser.add_argument("--pilot-group", default=PILOT_GROUP)
     parser.add_argument("--source-group", default="rg-enterprise-agent-lab")
     parser.add_argument("--source-apim", required=True)
     parser.add_argument("--backend-app", default="eag-api")
+    parser.add_argument(
+        "--entra", nargs=3, metavar=("TENANT_ID", "MCP_APP_ID", "FOUNDRY_CLIENT_ID"),
+        help="Create the Entra MCP endpoint using the tenant, API app and Foundry project client IDs.",
+    )
     args = parser.parse_args()
     if not SUBSCRIPTION.fullmatch(args.subscription) or not GATEWAY_NAME.fullmatch(args.pilot_apim):
         parser.error("The subscription and isolated pilot gateway name are required.")
-    if args.source_group.casefold() == PILOT_GROUP or not all(NAME.fullmatch(v) for v in (
+    if not PILOT_GROUP_NAME.fullmatch(args.pilot_group):
+        parser.error("Use rg-eag-mcp-pilot or an isolated group with the rg-eag-mcp-pilot- prefix.")
+    if args.source_group.casefold() == args.pilot_group or not all(NAME.fullmatch(v) for v in (
         args.source_group, args.source_apim, args.backend_app,
     )):
         parser.error("Use the existing separate lab resource group and known resource names.")
+    if args.entra and not all(SUBSCRIPTION.fullmatch(value) for value in args.entra):
+        parser.error("--entra requires three GUIDs. Use the Foundry identity's client ID for FOUNDRY_CLIENT_ID.")
 
     arm_token = azure_token(ARM, args.subscription)
-    pilot = checked_get(apim_scope(args.subscription, PILOT_GROUP, args.pilot_apim) + APIM_VERSION,
+    pilot = checked_get(apim_scope(args.subscription, args.pilot_group, args.pilot_apim) + APIM_VERSION,
                         arm_token, "Read pilot gateway")
     if pilot.get("sku", {}).get("name") != "Developer" or pilot.get("tags", {}).get("purpose") != "mcp-pilot":
         raise ValueError("The target must be the dedicated tagged Developer gateway.")
@@ -68,21 +78,27 @@ def main():
                           token=arm_token)
     if status != 200 or not isinstance(secret.get("value"), str) or len(secret["value"]) < 32:
         raise ValueError(f"Read lab backend named value: HTTP {status}, expected a valid secret.")
+    values = {
+        "backendUrl": {"value": "https://" + host},
+        "backendSecret": {"value": secret["value"]},
+        "restToolKey": {"value": secrets.token_hex(16)},
+    }
+    if args.entra:
+        tenant_id, app_id, client_id = args.entra
+        values["entraIdentity"] = {
+            "value": {"tenantId": tenant_id, "appId": app_id, "projectClientId": client_id},
+        }
     with tempfile.TemporaryDirectory(prefix="eag-mcp-parameters-") as temp_dir:
         parameters = Path(temp_dir) / "parameters.json"
         parameters.touch(mode=0o600)
         parameters.write_text(json.dumps({
             "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
             "contentVersion": "1.0.0.0",
-            "parameters": {
-                "backendUrl": {"value": "https://" + host},
-                "backendSecret": {"value": secret["value"]},
-                "restToolKey": {"value": secrets.token_hex(16)},
-            },
+            "parameters": values,
         }))
         done = subprocess.run([
             "az", "deployment", "group", "create", "--subscription", args.subscription,
-            "--resource-group", PILOT_GROUP, "--name", DEPLOYMENT,
+            "--resource-group", args.pilot_group, "--name", DEPLOYMENT,
             "--template-file", str(ROOT / "infra/mcp-pilot/configure.bicep"),
             "--parameters", f"@{parameters}", "--query", "properties.provisioningState", "-o", "tsv",
         ], capture_output=True, text=True, timeout=360, check=False)

@@ -9,6 +9,7 @@ import sys
 import time
 from urllib.error import HTTPError
 from urllib.request import Request
+from uuid import UUID
 
 from foundry_e2e import (
     ARM, CONNECTION_QUERY, DUMMY_KEY, FOUNDRY, KEY_HEADER, MONEY, SCENARIOS, TOOL_FAILURE,
@@ -19,10 +20,17 @@ from agent.foundry_client import DEFAULT_AGENT, DEFAULT_VERSION, OPENER
 
 
 PILOT_APIM = re.compile(r"eag-mcp-[a-z0-9]{13}")
+PILOT_GROUP_NAME = re.compile(r"rg-eag-mcp-pilot(?:-[a-z0-9][a-z0-9-]{0,62})?")
 APIM_QUERY = "?api-version=2024-05-01"
+ENTRA_CONNECTION_QUERY = "?api-version=2025-10-01-preview"
 SUMMARY = next(s for s in SCENARIOS if s[0] == "contoso-summary")
 EXPECTED_TOOLS = SUMMARY[2]
 SERVER_LABEL = "enterprise_mcp"
+INITIALIZE = {
+    "protocolVersion": "2025-03-26",
+    "capabilities": {},
+    "clientInfo": {"name": "enterprise-agent-gateway-pilot", "version": "0.2.0"},
+}
 
 
 def decode_mcp(response):
@@ -67,18 +75,20 @@ def mcp_request(endpoint, header, method, params=None, request_id=None):
         return reply.code, data, reply.headers.get("MCP-Session-Id")
 
 
-def probe_gateway(endpoint, pilot_key):
-    params = {"protocolVersion": "2025-03-26", "capabilities": {},
-              "clientInfo": {"name": "enterprise-agent-gateway-pilot", "version": "0.2.0"}}
-    start = {KEY_HEADER: pilot_key}
+def initialize_gateway(endpoint, headers):
     # The data-plane configuration can propagate after ARM reports success.
     for attempt in range(5):
-        init, body, session = mcp_request(endpoint, start, "initialize", params, 1)
-        if init not in (404, 502, 503) or attempt == 4:
-            break
+        reply = mcp_request(endpoint, headers, "initialize", INITIALIZE, 1)
+        if reply[0] not in (404, 502, 503) or attempt == 4:
+            return reply
         time.sleep(8)
-    no_key, _, _ = mcp_request(endpoint, {}, "initialize", params, 1)
-    invalid, _, _ = mcp_request(endpoint, {KEY_HEADER: DUMMY_KEY}, "initialize", params, 1)
+
+
+def probe_gateway(endpoint, pilot_key):
+    start = {KEY_HEADER: pilot_key}
+    init, body, session = initialize_gateway(endpoint, start)
+    no_key, _, _ = mcp_request(endpoint, {}, "initialize", INITIALIZE, 1)
+    invalid, _, _ = mcp_request(endpoint, {KEY_HEADER: DUMMY_KEY}, "initialize", INITIALIZE, 1)
     rest_url = endpoint.removesuffix("/enterprise-mcp/mcp") + "/enterprise/customers?q=Contoso"
     rest_status, _ = http("GET", rest_url, headers=start)
     checks = {"requires_key": no_key == 401, "rejects_invalid_key": invalid == 401,
@@ -107,18 +117,31 @@ def probe_gateway(endpoint, pilot_key):
             "tool_call_http": call_status, "checks": checks, "tools": sorted(found)}
 
 
-def try_mcp_agent(endpoint, project_id, arm_token, foundry_token, definition, mcp_url, key, *, invalid):
+def probe_entra_gateway(endpoint):
+    missing, _, _ = initialize_gateway(endpoint, {})
+    invalid, _, _ = mcp_request(
+        endpoint, {"Authorization": "Bearer invalid-pilot-token"}, "initialize", INITIALIZE, 1,
+    )
+    checks = {"requires_bearer_token": missing == 401, "rejects_invalid_bearer_token": invalid == 401}
+    return {
+        "scenario": "apim-mcp-entra-auth", "passed": all(checks.values()),
+        "missing_token_http": missing, "invalid_token_http": invalid, "checks": checks,
+    }
+
+
+def try_mcp_agent(endpoint, project_id, arm_token, foundry_token, definition, mcp_url, auth, *, invalid):
     suffix = secrets.token_hex(5)
     agent = f"eag-mcp-pilot-agent-{suffix}"
     connection = f"eag-mcp-pilot-conn-{suffix}"
     agent_url = f"{endpoint}/agents/{agent}{VERSION_QUERY}"
-    connection_url = f"{ARM}{project_id}/connections/{connection}{CONNECTION_QUERY}"
+    uses_entra = auth["authType"] == "ProjectManagedIdentity"
+    connection_query = ENTRA_CONNECTION_QUERY if uses_entra else CONNECTION_QUERY
+    connection_url = f"{ARM}{project_id}/connections/{connection}{connection_query}"
     cleanup = {}
     resources = [("connection", connection_url, arm_token)]
     try:
         status, _ = http("PUT", connection_url, token=arm_token, body={"properties": {
-            "category": "RemoteTool", "authType": "CustomKeys", "target": mcp_url,
-            "isSharedToAll": False, "credentials": {"keys": {KEY_HEADER: key}},
+            "category": "RemoteTool", "target": mcp_url, "isSharedToAll": False, **auth,
         }})
         if status == 409:
             resources.pop()
@@ -170,7 +193,8 @@ def try_mcp_agent(endpoint, project_id, arm_token, foundry_token, definition, mc
             item.get("status") in (None, "completed") and not item.get("error") and item.get("output")
             for item in calls
         )
-    return receipt("foundry-mcp-invalid-key" if invalid else "foundry-mcp-contoso", status, response,
+    scenario = "foundry-mcp-entra-contoso" if uses_entra else "foundry-mcp-contoso"
+    return receipt("foundry-mcp-invalid-key" if invalid else scenario, status, response,
                    checks, tools=names, cleanup=cleanup,
                    message_available=bool(answer) if invalid else None)
 
@@ -180,28 +204,47 @@ def main():
     parser.add_argument("--project-endpoint", default=os.environ.get("FOUNDRY_PROJECT_ENDPOINT"))
     parser.add_argument("--project-id", default=os.environ.get("FOUNDRY_PROJECT_ID"))
     parser.add_argument("--pilot-apim", required=True)
+    parser.add_argument("--pilot-group", default="rg-eag-mcp-pilot")
+    parser.add_argument("--entra-app-id", type=UUID, help="API app ID for the Entra MCP endpoint.")
     parser.add_argument("--gateway-only", action="store_true", help="Verify only the protected MCP data plane.")
     args = parser.parse_args()
     if not PILOT_APIM.fullmatch(args.pilot_apim):
         parser.error("The isolated APIM pilot name is required.")
+    if not PILOT_GROUP_NAME.fullmatch(args.pilot_group):
+        parser.error("Use rg-eag-mcp-pilot or an isolated group with the rg-eag-mcp-pilot- prefix.")
     endpoint = (args.project_endpoint or "").rstrip("/")
     project_id = args.project_id or ""
     subscription = project_scope(endpoint, project_id)
     arm_token = azure_token(ARM, subscription)
-    pilot_id = f"/subscriptions/{subscription}/resourceGroups/rg-eag-mcp-pilot/providers/" \
+    pilot_id = f"/subscriptions/{subscription}/resourceGroups/{args.pilot_group}/providers/" \
                f"Microsoft.ApiManagement/service/{args.pilot_apim}"
     status, pilot = http("GET", ARM + pilot_id + APIM_QUERY, token=arm_token)
     require_status(status, (200,), "Read dedicated pilot APIM")
     if pilot.get("sku", {}).get("name") != "Developer" or pilot.get("tags", {}).get("purpose") != "mcp-pilot":
         raise ValueError("The target must be the dedicated tagged Developer gateway.")
-    url = f"https://{args.pilot_apim}.azure-api.net/enterprise-mcp/mcp"
-    status, secret = http("POST", ARM + pilot_id + "/subscriptions/enterprise-mcp-pilot/listSecrets" + APIM_QUERY,
-                          token=arm_token)
-    require_status(status, (200,), "Read the pilot API subscription key")
-    key = secret.get("primaryKey")
-    if not isinstance(key, str) or not key or key == DUMMY_KEY:
-        raise ValueError("Expected the isolated pilot subscription's primary key.")
-    gateway_result = probe_gateway(url, key)
+    host = f"https://{args.pilot_apim}.azure-api.net"
+    if args.entra_app_id is not None:
+        url = host + "/enterprise-mcp-entra/mcp"
+        audience = f"api://{args.entra_app_id}"
+        gateway_result = probe_entra_gateway(url)
+        auth_cases = [({
+            "authType": "ProjectManagedIdentity",
+            "audience": audience,
+            "metadata": {"type": "generic_mcp", "audience": audience},
+        }, False)]
+    else:
+        url = host + "/enterprise-mcp/mcp"
+        status, secret = http("POST", ARM + pilot_id + "/subscriptions/enterprise-mcp-pilot/listSecrets" + APIM_QUERY,
+                              token=arm_token)
+        require_status(status, (200,), "Read the pilot API subscription key")
+        key = secret.get("primaryKey")
+        if not isinstance(key, str) or not key or key == DUMMY_KEY:
+            raise ValueError("Expected the isolated pilot subscription's primary key.")
+        gateway_result = probe_gateway(url, key)
+        auth_cases = [
+            ({"authType": "CustomKeys", "credentials": {"keys": {KEY_HEADER: value}}}, invalid)
+            for value, invalid in ((key, False), (DUMMY_KEY, True))
+        ]
     print(json.dumps(gateway_result), flush=True)
     if args.gateway_only or not gateway_result["passed"]:
         return 0 if gateway_result["passed"] else 1
@@ -216,9 +259,9 @@ def main():
     reference = receipt("foundry-openapi-contoso", status, response, checks, tools=tools)
     print(json.dumps(reference), flush=True)
     results = [gateway_result, reference]
-    for invalid in (False, True):
-        result = try_mcp_agent(endpoint, project_id, arm_token, foundry_token, definition, url,
-                               DUMMY_KEY if invalid else key, invalid=invalid)
+    for auth, invalid in auth_cases:
+        result = try_mcp_agent(endpoint, project_id, arm_token, foundry_token, definition, url, auth,
+                               invalid=invalid)
         results.append(result)
         print(json.dumps(result), flush=True)
     passed = sum(result["passed"] for result in results)
