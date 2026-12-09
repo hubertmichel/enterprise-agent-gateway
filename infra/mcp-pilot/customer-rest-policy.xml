@@ -1,0 +1,62 @@
+<policies>
+  <inbound>
+    <base />
+    <choose>
+      <when condition="@(context.Operation.Id == &quot;search_customers&quot;)">
+        <set-variable name="enterprise-customer-query" value="@(context.Request.Url.Query.GetValueOrDefault(&quot;q&quot;, &quot;&quot;))" />
+        <rewrite-uri template="/customers/{{enterprise-customer-id}}" copy-unmatched-params="false" />
+      </when>
+      <when condition="@{
+          var operation = context.Operation.Id;
+          var path = context.Request.MatchedParameters;
+          return (operation == &quot;get_customer_orders&quot; || operation == &quot;get_customer_revenue&quot;)
+            &amp;&amp; path.ContainsKey(&quot;id&quot;) &amp;&amp; path[&quot;id&quot;] == &quot;{{enterprise-customer-id}}&quot;;
+        }">
+        <rewrite-uri template="@(&quot;/customers/{{enterprise-customer-id}}/&quot; + (context.Operation.Id == &quot;get_customer_orders&quot; ? &quot;orders&quot; : &quot;revenue&quot;))" copy-unmatched-params="false" />
+      </when>
+      <when condition="@{
+          var query = context.Request.Url.Query;
+          return context.Operation.Id == &quot;get_unpaid_invoices&quot;
+            &amp;&amp; query.ContainsKey(&quot;customerId&quot;) &amp;&amp; query[&quot;customerId&quot;].Length == 1
+            &amp;&amp; query[&quot;customerId&quot;][0] == &quot;{{enterprise-customer-id}}&quot;;
+        }">
+        <rewrite-uri template="/invoices/unpaid" copy-unmatched-params="false" />
+        <set-query-parameter name="customerId" exists-action="override">
+          <value>{{enterprise-customer-id}}</value>
+        </set-query-parameter>
+      </when>
+      <otherwise>
+        <return-response>
+          <set-status code="403" reason="Forbidden" />
+        </return-response>
+      </otherwise>
+    </choose>
+    <set-header name="X-Backend-Key" exists-action="override">
+      <value>{{enterprise-customer-backend-key}}</value>
+    </set-header>
+    <set-header name="Authorization" exists-action="delete" />
+    <set-header name="Ocp-Apim-Subscription-Key" exists-action="delete" />
+    <set-query-parameter name="subscription-key" exists-action="delete" />
+  </inbound>
+  <backend><base /></backend>
+  <outbound>
+    <base />
+    <choose>
+      <when condition="@(context.Operation.Id == &quot;search_customers&quot; &amp;&amp; context.Response.StatusCode == 200)">
+        <set-body>@{
+          var customer = context.Response.Body.As&lt;JObject&gt;();
+          var query = context.Variables.GetValueOrDefault&lt;string&gt;("enterprise-customer-query", "");
+          var name = (string)customer["name"];
+          if ((string)customer["id"] != "{{enterprise-customer-id}}" || string.IsNullOrEmpty(name))
+          {
+              return "[]";
+          }
+          return string.IsNullOrWhiteSpace(query) || name.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0
+              ? new JArray(customer).ToString()
+              : "[]";
+        }</set-body>
+      </when>
+    </choose>
+  </outbound>
+  <on-error><base /></on-error>
+</policies>

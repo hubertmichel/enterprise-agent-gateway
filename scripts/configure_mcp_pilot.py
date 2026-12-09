@@ -24,6 +24,7 @@ NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._()-]{0,88}")
 SUBSCRIPTION = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
 GATEWAY_NAME = re.compile(r"eag-mcp-[a-z0-9]{13}")
 BACKEND_HOST = re.compile(r"[a-z0-9-]+(?:\.[a-z0-9-]+)+\.azurecontainerapps\.io")
+CUSTOMER_SCOPES = ("C001", "C002", "C003")
 
 
 def checked_get(route, token, label):
@@ -49,6 +50,10 @@ def main():
         "--entra", nargs=3, metavar=("TENANT_ID", "MCP_APP_ID", "FOUNDRY_CLIENT_ID"),
         help="Create the Entra MCP endpoint using the tenant, API app and Foundry project client IDs.",
     )
+    parser.add_argument(
+        "--customer-scope", choices=CUSTOMER_SCOPES,
+        help="Create a separate Entra MCP endpoint restricted to this lab customer.",
+    )
     args = parser.parse_args()
     if not SUBSCRIPTION.fullmatch(args.subscription) or not GATEWAY_NAME.fullmatch(args.pilot_apim):
         parser.error("The subscription and isolated pilot gateway name are required.")
@@ -60,6 +65,9 @@ def main():
         parser.error("Use the existing separate lab resource group and known resource names.")
     if args.entra and not all(SUBSCRIPTION.fullmatch(value) for value in args.entra):
         parser.error("--entra requires three GUIDs. Use the Foundry identity's client ID for FOUNDRY_CLIENT_ID.")
+    if args.customer_scope and not args.entra:
+        parser.error("--customer-scope requires --entra.")
+    deployment = f"{DEPLOYMENT}-{args.customer_scope.lower()}" if args.customer_scope else DEPLOYMENT
 
     arm_token = azure_token(ARM, args.subscription)
     pilot = checked_get(apim_scope(args.subscription, args.pilot_group, args.pilot_apim) + APIM_VERSION,
@@ -85,9 +93,10 @@ def main():
     }
     if args.entra:
         tenant_id, app_id, client_id = args.entra
-        values["entraIdentity"] = {
-            "value": {"tenantId": tenant_id, "appId": app_id, "projectClientId": client_id},
-        }
+        identity = {"tenantId": tenant_id, "appId": app_id, "projectClientId": client_id}
+        if args.customer_scope:
+            identity["customerId"] = args.customer_scope
+        values["entraIdentity"] = {"value": identity}
     with tempfile.TemporaryDirectory(prefix="eag-mcp-parameters-") as temp_dir:
         parameters = Path(temp_dir) / "parameters.json"
         parameters.touch(mode=0o600)
@@ -98,15 +107,15 @@ def main():
         }))
         done = subprocess.run([
             "az", "deployment", "group", "create", "--subscription", args.subscription,
-            "--resource-group", args.pilot_group, "--name", DEPLOYMENT,
+            "--resource-group", args.pilot_group, "--name", deployment,
             "--template-file", str(ROOT / "infra/mcp-pilot/configure.bicep"),
             "--parameters", f"@{parameters}", "--query", "properties.provisioningState", "-o", "tsv",
         ], capture_output=True, text=True, timeout=360, check=False)
     if done.returncode or done.stdout.strip() != "Succeeded":
-        print(json.dumps({"configuration": "failed", "deployment": DEPLOYMENT, "exit_code": done.returncode,
+        print(json.dumps({"configuration": "failed", "deployment": deployment, "exit_code": done.returncode,
                           "azure_error_codes": re.findall(r"\(([A-Za-z0-9_.-]+)\)", done.stderr)[:8]}))
         return 1
-    print(json.dumps({"configuration": "Succeeded", "deployment": DEPLOYMENT}))
+    print(json.dumps({"configuration": "Succeeded", "deployment": deployment}))
     return 0
 
 

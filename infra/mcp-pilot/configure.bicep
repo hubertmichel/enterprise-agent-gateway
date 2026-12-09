@@ -9,6 +9,8 @@ param backendSecret string
 @minLength(32)
 param restToolKey string
 
+type CustomerId = 'C001' | 'C002' | 'C003'
+
 @sealed()
 type EntraIdentity = {
   @minLength(36)
@@ -20,26 +22,62 @@ type EntraIdentity = {
   @minLength(36)
   @maxLength(36)
   projectClientId: string
+  customerId: CustomerId?
 }
 
 @description('Identity settings for the dedicated Entra MCP endpoint. Omit to use the v0.2 subscription key endpoint.')
 param entraIdentity EntraIdentity?
 
 var useEntra = entraIdentity != null
-var restApiName = 'enterprise-data'
-var mcpApiName = useEntra ? 'enterprise-mcp-entra' : 'enterprise-mcp'
+var customerId = entraIdentity.?customerId ?? ''
+var useCustomerScope = !empty(customerId)
+var customerSuffix = toLower(customerId)
+var customerPrefix = 'enterprise-customer-${customerSuffix}'
+var restApiName = useCustomerScope ? 'enterprise-data-customer-${customerSuffix}' : 'enterprise-data'
+var restPath = useCustomerScope ? customerPrefix : 'enterprise'
+var mcpApiName = useCustomerScope ? 'enterprise-mcp-customer-${customerSuffix}' : (useEntra ? 'enterprise-mcp-entra' : 'enterprise-mcp')
+var backendKeyName = useCustomerScope ? '${customerPrefix}-backend-key' : 'enterprise-backend-key'
+var restSubscriptionName = useCustomerScope ? '${customerPrefix}-rest' : 'enterprise-mcp-rest'
+var restKeyName = useCustomerScope ? '${customerPrefix}-rest-key' : 'enterprise-mcp-rest-key'
+var identityPrefix = useCustomerScope ? customerPrefix : 'enterprise-mcp-entra'
 var tools = [
   { name: 'search_customers', description: 'Rechercher le client par son nom et récupérer son identifiant.' }
   { name: 'get_customer_revenue', description: 'Lire le chiffre d’affaires et son année pour le client.' }
   { name: 'get_customer_orders', description: 'Lister les commandes du client et leur statut.' }
   { name: 'get_unpaid_invoices', description: 'Lister les factures impayées du client et leurs montants.' }
 ]
-var backendPolicy = loadTextContent('../../apim/policy.xml')
-var mcpPolicyText = useEntra ? loadTextContent('mcp-entra-policy.xml') : loadTextContent('mcp-policy.xml')
-var entraSettings = useEntra ? [
-  { name: 'enterprise-mcp-entra-tenant', value: toLower(entraIdentity.?tenantId ?? '') }
-  { name: 'enterprise-mcp-entra-app', value: toLower(entraIdentity.?appId ?? '') }
-  { name: 'enterprise-mcp-entra-client', value: toLower(entraIdentity.?projectClientId ?? '') }
+var sourceSpec = loadJsonContent('../../apim/openapi.json')
+var customerSpec = {
+  openapi: sourceSpec.openapi
+  info: {
+    title: 'Enterprise Data Customer API'
+    version: sourceSpec.info.version
+  }
+  paths: {
+    '/customers': sourceSpec.paths['/customers']
+    '/customers/{id}/revenue': sourceSpec.paths['/customers/{id}/revenue']
+    '/customers/{id}/orders': sourceSpec.paths['/customers/{id}/orders']
+    '/invoices/unpaid': sourceSpec.paths['/invoices/unpaid']
+  }
+}
+// Render the chosen customer directly into both policies and namespace the named-value references.
+var scopedRestPolicy = replace(
+  replace(loadTextContent('customer-rest-policy.xml'), '{{enterprise-customer-id}}', customerId),
+  '{{enterprise-customer-',
+  '{{${customerPrefix}-'
+)
+var backendPolicy = useCustomerScope ? scopedRestPolicy : loadTextContent('../../apim/policy.xml')
+var baseMcpPolicy = useEntra ? loadTextContent('mcp-entra-policy.xml') : loadTextContent('mcp-policy.xml')
+var scopedMcpPolicy = replace(
+  replace(loadTextContent('mcp-customer-policy.xml'), '{{enterprise-customer-id}}', customerId),
+  '{{enterprise-customer-',
+  '{{${customerPrefix}-'
+)
+var mcpPolicyText = useCustomerScope ? scopedMcpPolicy : baseMcpPolicy
+var identitySettings = useEntra ? [
+  { name: '${identityPrefix}-tenant', value: toLower(entraIdentity.?tenantId ?? '') }
+  { name: '${identityPrefix}-app', value: toLower(entraIdentity.?appId ?? '') }
+  { name: '${identityPrefix}-client', value: toLower(entraIdentity.?projectClientId ?? '') }
 ] : []
 
 resource apim 'Microsoft.ApiManagement/service@2024-05-01' existing = {
@@ -48,19 +86,19 @@ resource apim 'Microsoft.ApiManagement/service@2024-05-01' existing = {
 
 resource namedValue 'Microsoft.ApiManagement/service/namedValues@2024-05-01' = {
   parent: apim
-  name: 'enterprise-backend-key'
-  properties: { displayName: 'enterprise-backend-key', secret: true, value: backendSecret }
+  name: backendKeyName
+  properties: { displayName: backendKeyName, secret: true, value: backendSecret }
 }
 
 resource restApi 'Microsoft.ApiManagement/service/apis@2024-05-01' = {
   parent: apim
   name: restApiName
   properties: {
-    displayName: 'Enterprise Data REST Backend'
-    path: 'enterprise'
+    displayName: useCustomerScope ? 'Enterprise Data Customer REST Backend' : 'Enterprise Data REST Backend'
+    path: restPath
     serviceUrl: backendUrl
     format: 'openapi+json'
-    value: loadTextContent('../../apim/openapi.json')
+    value: useCustomerScope ? string(customerSpec) : loadTextContent('../../apim/openapi.json')
     protocols: ['https']
     subscriptionRequired: true
   }
@@ -75,9 +113,9 @@ resource restPolicy 'Microsoft.ApiManagement/service/apis/policies@2024-05-01' =
 
 resource restToolSubscription 'Microsoft.ApiManagement/service/subscriptions@2024-05-01' = {
   parent: apim
-  name: 'enterprise-mcp-rest'
+  name: restSubscriptionName
   properties: {
-    displayName: 'Enterprise MCP internal REST subscription'
+    displayName: useCustomerScope ? 'Enterprise Customer MCP internal REST subscription' : 'Enterprise MCP internal REST subscription'
     scope: '/apis/${restApi.name}'
     state: 'active'
     allowTracing: false
@@ -87,11 +125,11 @@ resource restToolSubscription 'Microsoft.ApiManagement/service/subscriptions@202
 
 resource restToolNamedValue 'Microsoft.ApiManagement/service/namedValues@2024-05-01' = {
   parent: apim
-  name: 'enterprise-mcp-rest-key'
-  properties: { displayName: 'enterprise-mcp-rest-key', secret: true, value: restToolKey }
+  name: restKeyName
+  properties: { displayName: restKeyName, secret: true, value: restToolKey }
 }
 
-resource entraNamedValues 'Microsoft.ApiManagement/service/namedValues@2024-05-01' = [for setting in entraSettings: {
+resource entraNamedValues 'Microsoft.ApiManagement/service/namedValues@2024-05-01' = [for setting in identitySettings: {
   parent: apim
   name: setting.name
   properties: { displayName: setting.name, secret: false, value: setting.value }
@@ -102,7 +140,7 @@ resource mcpServer 'Microsoft.ApiManagement/service/apis@2025-09-01-preview' = {
   name: mcpApiName
   properties: {
     type: 'mcp'
-    displayName: useEntra ? 'Enterprise Data MCP Entra Pilot' : 'Enterprise Data MCP Pilot'
+    displayName: useCustomerScope ? 'Enterprise Data MCP Customer Pilot' : (useEntra ? 'Enterprise Data MCP Entra Pilot' : 'Enterprise Data MCP Pilot')
     path: mcpApiName
     protocols: ['https']
     subscriptionRequired: !useEntra
