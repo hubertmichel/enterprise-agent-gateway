@@ -23,7 +23,7 @@ type EntraIdentity = {
 }
 
 @description('Identity settings for the dedicated Entra MCP endpoint. Omit to use the v0.2 subscription key endpoint.')
-param entraIdentity EntraIdentity? = null
+param entraIdentity EntraIdentity?
 
 var useEntra = entraIdentity != null
 var restApiName = 'enterprise-data'
