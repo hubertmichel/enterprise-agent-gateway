@@ -1,0 +1,154 @@
+{
+  "test_date": "2026-12-09",
+  "timezone": "Europe/Paris",
+  "implementation_commit": "f57573e1f2dd8a916afbc5b13ca0835dd36bc9dd",
+  "environment": {
+    "region": "westeurope",
+    "azure_gateway_sku": "Developer",
+    "pilot_resource_group": "rg-eag-mcp-pilot",
+    "foundry_project": "eag-foundry-lab",
+    "reference_agent": "enterprise-data-agent-v01",
+    "reference_agent_version": "1",
+    "data": "fictitious-contoso"
+  },
+  "provisioning": {
+    "gateway_deployment": "eag-mcp-pilot-v02",
+    "gateway_requested_at_utc": "2026-12-08T22:01:44Z",
+    "gateway_succeeded_at_utc": "2026-12-08T22:32:10.630834Z",
+    "configuration_deployment": "eag-mcp-pilot-config",
+    "configuration_succeeded_at_utc": "2026-12-09T08:32:11.547997Z"
+  },
+  "e2e": {
+    "started_at_utc": "2026-12-09T08:34:21Z",
+    "finished_at_utc": "2026-12-09T08:35:10Z",
+    "exit_code": 0,
+    "summary": {
+      "passed": 4,
+      "total": 4
+    },
+    "receipts": [
+      {
+        "scenario": "apim-mcp",
+        "passed": true,
+        "http": 200,
+        "missing_key_http": 401,
+        "invalid_key_http": 401,
+        "rest_with_mcp_key_http": 401,
+        "list_http": 200,
+        "tool_call_http": 200,
+        "checks": {
+          "requires_key": true,
+          "rejects_invalid_key": true,
+          "rejects_mcp_key_on_rest": true,
+          "initialized": true,
+          "expected_tools_only": true,
+          "initialization_acknowledged": true,
+          "backend_contoso": true
+        },
+        "tools": [
+          "get_customer_orders",
+          "get_customer_revenue",
+          "get_unpaid_invoices",
+          "search_customers"
+        ]
+      },
+      {
+        "scenario": "foundry-openapi-contoso",
+        "passed": true,
+        "http": 200,
+        "response_id": "resp_00cc80bfa9c61f37006b1912952a6087d1ba861d1a433ebc91",
+        "request_id": null,
+        "error_code": null,
+        "checks": {
+          "response_completed": true,
+          "expected_tool_calls": true,
+          "expected_answer": true
+        },
+        "tools": [
+          "search_customers",
+          "get_customer_revenue",
+          "get_customer_orders",
+          "get_unpaid_invoices"
+        ]
+      },
+      {
+        "scenario": "foundry-mcp-contoso",
+        "passed": true,
+        "http": 200,
+        "response_id": "resp_01e6ff26a3240f55006b1912ac7de087d19330e24976ff5310",
+        "request_id": null,
+        "error_code": null,
+        "checks": {
+          "temporary_objects_removed": true,
+          "response_completed": true,
+          "expected_answer": true,
+          "expected_mcp_calls": true
+        },
+        "tools": [
+          "search_customers",
+          "get_customer_revenue",
+          "get_customer_orders",
+          "get_unpaid_invoices"
+        ],
+        "cleanup": {
+          "agent": {
+            "delete_http": 200,
+            "get_http": 404
+          },
+          "connection": {
+            "delete_http": 200,
+            "get_http": 404
+          }
+        },
+        "message_available": null
+      },
+      {
+        "scenario": "foundry-mcp-invalid-key",
+        "passed": true,
+        "http": 400,
+        "response_id": null,
+        "request_id": "d3401b50bd804eac259ab828683fdd43",
+        "error_code": "tool_user_error",
+        "checks": {
+          "temporary_objects_removed": true,
+          "no_monetary_answer": true,
+          "failure_visible": true,
+          "no_completed_tool_call": true
+        },
+        "tools": [],
+        "cleanup": {
+          "agent": {
+            "delete_http": 200,
+            "get_http": 404
+          },
+          "connection": {
+            "delete_http": 200,
+            "get_http": 404
+          }
+        },
+        "message_available": false
+      }
+    ]
+  },
+  "expected_contoso": {
+    "client_id": "C001",
+    "revenue_year": 2026,
+    "currency": "EUR",
+    "revenue": 1240000,
+    "orders": 4,
+    "late_orders": 3,
+    "unpaid_invoice_total": 86500
+  },
+  "cleanup": {
+    "pilot_deletion_requested_at_utc": "2026-12-09T08:35:31Z",
+    "pilot_deletion_verified_at_utc": "2026-12-09T08:39:43Z",
+    "pilot_group_exists": false,
+    "reference_group_exists": true,
+    "elapsed_from_gateway_request_seconds": 38279,
+    "approved_window_hours": 24
+  },
+  "github_actions": {
+    "run_id": 48261593718,
+    "conclusion": "success"
+  }
+}
