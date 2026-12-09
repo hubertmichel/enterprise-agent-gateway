@@ -79,7 +79,10 @@ def probe_gateway(endpoint, pilot_key):
         time.sleep(8)
     no_key, _, _ = mcp_request(endpoint, {}, "initialize", params, 1)
     invalid, _, _ = mcp_request(endpoint, {KEY_HEADER: DUMMY_KEY}, "initialize", params, 1)
+    rest_url = endpoint.removesuffix("/enterprise-mcp/mcp") + "/enterprise/customers?q=Contoso"
+    rest_status, _ = http("GET", rest_url, headers=start)
     checks = {"requires_key": no_key == 401, "rejects_invalid_key": invalid == 401,
+              "rejects_mcp_key_on_rest": rest_status == 401,
               "initialized": init == 200 and body.get("id") == 1 and "result" in body}
     found = []
     listing, call_status = None, None
@@ -99,7 +102,8 @@ def probe_gateway(endpoint, pilot_key):
             result = body.get("result", {})
             checks["backend_contoso"] = call_status == 200 and body.get("id") == 3 and not result.get("isError") and "C001" in json.dumps(result)
     return {"scenario": "apim-mcp", "passed": all(checks.values()), "http": init,
-            "missing_key_http": no_key, "invalid_key_http": invalid, "list_http": listing,
+            "missing_key_http": no_key, "invalid_key_http": invalid, "rest_with_mcp_key_http": rest_status,
+            "list_http": listing,
             "tool_call_http": call_status, "checks": checks, "tools": sorted(found)}
 
 

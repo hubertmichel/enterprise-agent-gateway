@@ -4,6 +4,7 @@ import argparse
 import json
 from pathlib import Path
 import re
+import secrets
 import subprocess
 import sys
 import tempfile
@@ -73,7 +74,11 @@ def main():
         parameters.write_text(json.dumps({
             "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
             "contentVersion": "1.0.0.0",
-            "parameters": {"backendUrl": {"value": "https://" + host}, "backendSecret": {"value": secret["value"]}},
+            "parameters": {
+                "backendUrl": {"value": "https://" + host},
+                "backendSecret": {"value": secret["value"]},
+                "restToolKey": {"value": secrets.token_hex(16)},
+            },
         }))
         done = subprocess.run([
             "az", "deployment", "group", "create", "--subscription", args.subscription,
