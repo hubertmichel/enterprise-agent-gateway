@@ -1,0 +1,32 @@
+<policies>
+  <inbound>
+    <base />
+    <validate-azure-ad-token tenant-id="{{enterprise-customer-tenant}}" failed-validation-httpcode="401" output-token-variable-name="enterprise-customer-token">
+      <client-application-ids>
+        <application-id>{{enterprise-customer-client}}</application-id>
+      </client-application-ids>
+      <audiences>
+        <audience>{{enterprise-customer-app}}</audience>
+        <audience>api://{{enterprise-customer-app}}</audience>
+      </audiences>
+    </validate-azure-ad-token>
+    <choose>
+      <when condition="@{
+          var token = (Jwt)context.Variables[&quot;enterprise-customer-token&quot;];
+          return !token.Claims.ContainsKey(&quot;roles&quot;) || !token.Claims[&quot;roles&quot;].Contains(&quot;Enterprise.Customer.{{enterprise-customer-id}}.Read&quot;);
+        }">
+        <return-response>
+          <set-status code="403" reason="Forbidden" />
+        </return-response>
+      </when>
+    </choose>
+    <set-header name="Authorization" exists-action="delete" />
+    <set-header name="Ocp-Apim-Subscription-Key" exists-action="override">
+      <value>{{enterprise-customer-rest-key}}</value>
+    </set-header>
+    <set-query-parameter name="subscription-key" exists-action="delete" />
+  </inbound>
+  <backend><base /></backend>
+  <outbound><base /></outbound>
+  <on-error><base /></on-error>
+</policies>

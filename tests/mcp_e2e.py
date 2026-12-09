@@ -129,6 +129,67 @@ def probe_entra_gateway(endpoint):
     }
 
 
+def pilot_subscription_key(pilot_id, subscription, arm_token):
+    status, secret = http("POST", f"{ARM}{pilot_id}/subscriptions/{subscription}/listSecrets{APIM_QUERY}",
+                          token=arm_token)
+    require_status(status, (200,), "Read the pilot API subscription key")
+    key = secret.get("primaryKey")
+    if not isinstance(key, str) or not key or key == DUMMY_KEY:
+        raise ValueError("Expected the isolated pilot subscription's primary key.")
+    return key
+
+
+def customer_rest_get(url, headers):
+    request = Request(url, headers=headers)
+    try:
+        response = OPENER.open(request, timeout=30)
+    except HTTPError as error:
+        with error:
+            return error.code, None
+    with response:
+        try:
+            return response.code, json.load(response)
+        except ValueError:
+            return response.code, None
+
+
+def probe_customer_scope(host, rest_key):
+    """Verify the Contoso policy with its internal REST subscription, independently of the model."""
+    scoped = host + "/enterprise-customer-c001"
+    headers = {KEY_HEADER: rest_key}
+    expectations = (
+        ("rest_requires_key", scoped + "/customers", {}, (401,)),
+        ("scope_key_rejected_on_unscoped_api", host + "/enterprise/customers", headers, (401, 403, 404)),
+        ("fabrikam_orders_denied", scoped + "/customers/C002/orders", headers, (403,)),
+        ("fabrikam_revenue_denied", scoped + "/customers/C002/revenue", headers, (403,)),
+        ("fabrikam_invoices_denied", scoped + "/invoices/unpaid?customerId=C002", headers, (403,)),
+        ("unscoped_invoices_denied", scoped + "/invoices/unpaid", headers, (403,)),
+        ("duplicate_invoice_customer_denied",
+         scoped + "/invoices/unpaid?customerId=C001&customerId=C002", headers, (403,)),
+        ("catalog_outside_profile", scoped + "/products/stock", headers, (404,)),
+    )
+    statuses, checks = {}, {}
+    for name, url, request_headers, allowed in expectations:
+        status, _ = customer_rest_get(url, request_headers)
+        statuses[name] = status
+        checks[name] = status in allowed
+
+    for name, suffix, expected in (
+        ("customer_list_only_contoso", "/customers", ["C001"]),
+        ("contoso_search_only_contoso", "/customers?q=contoso", ["C001"]),
+        ("fabrikam_search_empty", "/customers?q=Fabrikam", []),
+        ("contoso_invoices_only", "/invoices/unpaid?customerId=C001", ["I001", "I002"]),
+    ):
+        status, rows = customer_rest_get(scoped + suffix, headers)
+        statuses[name] = status
+        checks[name] = status == 200 and isinstance(rows, list) and all(
+            isinstance(row, dict) and isinstance(row.get("id"), str) for row in rows
+        ) and sorted(row["id"] for row in rows) == expected
+
+    return {"scenario": "apim-contoso-scope", "passed": all(checks.values()),
+            "statuses": statuses, "checks": checks}
+
+
 def try_mcp_agent(endpoint, project_id, arm_token, foundry_token, definition, mcp_url, auth, *, invalid):
     suffix = secrets.token_hex(5)
     agent = f"eag-mcp-pilot-agent-{suffix}"
@@ -206,12 +267,16 @@ def main():
     parser.add_argument("--pilot-apim", required=True)
     parser.add_argument("--pilot-group", default="rg-eag-mcp-pilot")
     parser.add_argument("--entra-app-id", type=UUID, help="API app ID for the Entra MCP endpoint.")
+    parser.add_argument("--customer-scope", action="store_true",
+                        help="Verify the customer-scoped Entra pilot configured for Contoso (C001).")
     parser.add_argument("--gateway-only", action="store_true", help="Verify only the protected MCP data plane.")
     args = parser.parse_args()
     if not PILOT_APIM.fullmatch(args.pilot_apim):
         parser.error("The isolated APIM pilot name is required.")
     if not PILOT_GROUP_NAME.fullmatch(args.pilot_group):
         parser.error("Use rg-eag-mcp-pilot or an isolated group with the rg-eag-mcp-pilot- prefix.")
+    if args.customer_scope and args.entra_app_id is None:
+        parser.error("--customer-scope requires --entra-app-id.")
     endpoint = (args.project_endpoint or "").rstrip("/")
     project_id = args.project_id or ""
     subscription = project_scope(endpoint, project_id)
@@ -224,7 +289,8 @@ def main():
         raise ValueError("The target must be the dedicated tagged Developer gateway.")
     host = f"https://{args.pilot_apim}.azure-api.net"
     if args.entra_app_id is not None:
-        url = host + "/enterprise-mcp-entra/mcp"
+        mcp_path = "enterprise-mcp-customer-c001" if args.customer_scope else "enterprise-mcp-entra"
+        url = f"{host}/{mcp_path}/mcp"
         audience = f"api://{args.entra_app_id}"
         gateway_result = probe_entra_gateway(url)
         auth_cases = [({
@@ -234,20 +300,22 @@ def main():
         }, False)]
     else:
         url = host + "/enterprise-mcp/mcp"
-        status, secret = http("POST", ARM + pilot_id + "/subscriptions/enterprise-mcp-pilot/listSecrets" + APIM_QUERY,
-                              token=arm_token)
-        require_status(status, (200,), "Read the pilot API subscription key")
-        key = secret.get("primaryKey")
-        if not isinstance(key, str) or not key or key == DUMMY_KEY:
-            raise ValueError("Expected the isolated pilot subscription's primary key.")
+        key = pilot_subscription_key(pilot_id, "enterprise-mcp-pilot", arm_token)
         gateway_result = probe_gateway(url, key)
         auth_cases = [
             ({"authType": "CustomKeys", "credentials": {"keys": {KEY_HEADER: value}}}, invalid)
             for value, invalid in ((key, False), (DUMMY_KEY, True))
         ]
     print(json.dumps(gateway_result), flush=True)
-    if args.gateway_only or not gateway_result["passed"]:
-        return 0 if gateway_result["passed"] else 1
+    results = [gateway_result]
+    if args.customer_scope and gateway_result["passed"]:
+        scoped_key = pilot_subscription_key(pilot_id, "enterprise-customer-c001-rest", arm_token)
+        scope_result = probe_customer_scope(host, scoped_key)
+        results.append(scope_result)
+        print(json.dumps(scope_result), flush=True)
+    gateway_passed = all(result["passed"] for result in results)
+    if args.gateway_only or not gateway_passed:
+        return 0 if gateway_passed else 1
 
     foundry_token = azure_token(FOUNDRY, subscription)
     status, baseline = http("GET", f"{endpoint}/agents/{DEFAULT_AGENT}/versions/{DEFAULT_VERSION}{VERSION_QUERY}",
@@ -258,7 +326,7 @@ def main():
     checks, tools = scenario_checks(SUMMARY, status, response)
     reference = receipt("foundry-openapi-contoso", status, response, checks, tools=tools)
     print(json.dumps(reference), flush=True)
-    results = [gateway_result, reference]
+    results.append(reference)
     for auth, invalid in auth_cases:
         result = try_mcp_agent(endpoint, project_id, arm_token, foundry_token, definition, url, auth,
                                invalid=invalid)

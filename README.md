@@ -105,7 +105,7 @@ Supprimer l'agent et la connexion de projet créés pour le lab (ne pas supprime
 
 - v0.1 : OpenAPI, lecture seule et clés de lab.
 - **v0.2** Serveur MCP natif sur une instance APIM Developer isolée. [Recette Azure et procédure de rejeu](docs/mcp-pilot.md).
-- **v0.3** Entra ID, contrôle d’accès métier et réseau privé. [Premier jalon Foundry vers APIM avec l’identité managée du projet](docs/mcp-entra-pilot.md).
+- **v0.3** Entra ID, contrôle d’accès métier et réseau privé. [Authentification Foundry vers APIM](docs/mcp-entra-pilot.md) et [pilote de contrôle d’accès par client](docs/mcp-customer-scope.md).
 - v0.4 : observabilité, corrélation des appels et évaluation agentique.
 - v1.0 : données persistantes, gouvernance et industrialisation du déploiement.
 
